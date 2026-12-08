@@ -1,33 +1,30 @@
 # GRID Legends Enhanced
 
-A drop-in 64-bit runtime enhancement mod (`d3d12.dll`) for the PC version of **GRID Legends**. All features run in memory without modifying `GridLegends.exe` or game asset archives.
+A drop-in quality-of-life mod for **GRID Legends** (PC). Everything runs in memory via `d3d12.dll`—no game files are modified.
 
 ## Features
-- **Native `Options → Gameplay → Field of View` Sub-Menu**: Replaces the vanilla Driver Head-only FOV slider (`55–95`) with a native clickable **`Field of View`** sub-menu inside **Options → Gameplay**, providing an independent **`30–120` (step `5`)** base horizontal FOV slider for every driving camera (preserving the game's dynamic speed-reactive FOV):
-  - **Bumper**
-  - **Bonnet**
-  - **Dash**
-  - **Pillar**
-  - **Cockpit**
-  - **Near Chase**
-  - **Far Chase**
-- **Native `Options → Video → Basic → Skip Intro` Toggle**: Adds a native **Skip Intro** (`Off` / `On`) toggle to **Options → Video → Basic** (persisted as `SkipIntro` in `gridlegends_enhanced.ini`). When enabled, skips the startup Codemasters logo video (`cm_logo.bk2`), legal notice, photosensitivity warning, and initial Press Any Button splash screen so the game proceeds straight to login/profile loading and **Connecting to online servers** (story/career cutscenes remain untouched).
-- **Full Native Menu Integration**: Supports Apply, Back (`Esc`/`B` or `< Back (Gameplay)`), Restore Defaults (restores exact vanilla per-camera FOVs live), controller/keyboard/mouse navigation, and automatic persistence to `gridlegends_enhanced.ini`.
+
+- **Per-Camera Field of View** (`Options → Gameplay → Field of View`): Set an independent FOV (`30–120`) for every driving camera—Bumper, Bonnet, Dash, Pillar, Cockpit, Near Chase, and Far Chase—while preserving dynamic speed FOV.
+- **Skip Intro** (`Options → Video → Basic → Skip Intro`): Skip startup logos, warnings, and the initial title screen to jump straight to connecting online (story/career cutscenes are unaffected).
+- **Native UI Integration**: Full controller, keyboard, and mouse support, working Restore Defaults, and automatic settings persistence in `gridlegends_enhanced.ini`.
 
 ## Installation
-1. Ensure `GridLegends.exe` is unmodified.
-2. Copy `d3d12.dll` from `releases/` into your GRID Legends folder (next to `GridLegends.exe`).
-3. Launch the game normally and configure settings in **Options → Gameplay → Field of View** and **Options → Video → Basic**.
 
-To uninstall, delete `d3d12.dll` (and optionally `gridlegends_enhanced.ini` / `gridlegends_enhanced.log`) from your GRID Legends folder.
+1. Download `d3d12.dll` from the [Releases](https://github.com/bacsiemon/gridlegends-enhanced/releases) page.
+2. Place `d3d12.dll` in your GRID Legends folder (next to `GridLegends.exe`).
+3. Launch the game and adjust settings in **Options → Gameplay → Field of View** and **Options → Video → Basic**.
 
-## Building from Source
+**Uninstall:** Delete `d3d12.dll` (and optionally `gridlegends_enhanced.ini` and `gridlegends_enhanced.log`) from your game folder.
 
-**Requirements:** Windows x64, Python 3 (`py`), Visual Studio 2022/2026 (C++ Desktop x64 tools + CMake + Ninja). Set `GRIDLEGENDS_GAME_DIR` or pass `--game-dir <path>` if the game is installed outside the default path.
+<details>
+<summary>Building from source</summary>
+
+Requires Windows x64, Python 3 (`py`), and Visual Studio 2022/2026 (C++ Desktop x64 tools, CMake, Ninja). Set `GRIDLEGENDS_GAME_DIR` or pass `--game-dir <path>` if installed in a custom location.
 
 ```powershell
-py build_dll.py --stage    # Build x64 d3d12.dll and verify PE32+ exports
-py build_dll.py --verify   # Verify hashes of GridLegends.exe and d3d12.dll
-py build_dll.py --apply    # Build, verify exports, and install d3d12.dll
-py build_dll.py --restore  # Remove d3d12.dll and confirm clean GridLegends.exe
+py build_dll.py --stage    # Build x64 d3d12.dll and verify exports
+py build_dll.py --apply    # Build and install to game folder
+py build_dll.py --restore  # Uninstall from game folder
 ```
+
+</details>
