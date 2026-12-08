@@ -1,0 +1,32 @@
+# Build outputs
+build/
+out/
+bin/
+obj/
+*.exe
+*.dll
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.obj
+*.o
+*.pch
+*.idb
+
+# Visual Studio / IDEs
+.vs/
+*.sln
+*.vcxproj*
+*.user
+*.suo
+.vscode/
+
+# Logs & runtime dumps
+*.log
+*.dmp
+*.bin
+
+# OS files
+Thumbs.db
+.DS_Store
