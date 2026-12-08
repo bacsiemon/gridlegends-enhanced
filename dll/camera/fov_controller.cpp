@@ -21,18 +21,29 @@ constexpr uintptr_t kOffCamNameStr      = 0x098;
 constexpr uintptr_t kOffCamOutFrustW    = 0x194;
 constexpr uintptr_t kOffCamOutFrustH    = 0x198;
 constexpr uintptr_t kOffCamBehaviour    = 0x1E0;
-constexpr uintptr_t kOffBehaviourParams = 0x020;
-constexpr uintptr_t kOffBehParamsFovRad = 0x01C;
+constexpr uintptr_t kOffBehaviourObj    = 0x020;
+constexpr uintptr_t kOffBehFovRad       = 0x01C; // overwritten every frame from +0x24/+0x28/+0x2C
+constexpr uintptr_t kOffBehUseFovCurve  = 0x020; // uint8_t
+constexpr uintptr_t kOffBehFovMinDeg    = 0x024; // int32_t horizontal FOV min (deg)
+constexpr uintptr_t kOffBehFovMaxDeg    = 0x028; // int32_t horizontal FOV max (deg)
+constexpr uintptr_t kOffBehFovMidDeg    = 0x02C; // int32_t horizontal FOV mid/base (deg)
+constexpr uintptr_t kOffBehOutFovRad    = 0x150; // float live output FOV (rad) incl. dynamic speed delta
 
 constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
 constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
+
+struct VanillaFovTriple {
+    int32_t minDeg;
+    int32_t maxDeg;
+    int32_t midDeg;
+};
 
 std::atomic<bool> g_stopFlag{false};
 std::thread g_workerThread;
 HMODULE g_selfModule = nullptr;
 
 std::mutex g_camCacheMutex;
-std::unordered_map<uintptr_t, float> g_vanillaFovByCam;
+std::unordered_map<uintptr_t, VanillaFovTriple> g_vanillaFovByBeh;
 std::atomic<int> g_lastActiveSlot{-1};
 
 bool SafeReadPtr(uintptr_t addr, uintptr_t* outPtr) {
@@ -56,6 +67,24 @@ bool SafeReadFloat(uintptr_t addr, float* outVal) {
 bool SafeWriteFloat(uintptr_t addr, float val) {
     __try {
         *reinterpret_cast<float*>(addr) = val;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool SafeReadInt32(uintptr_t addr, int32_t* outVal) {
+    __try {
+        *outVal = *reinterpret_cast<const int32_t*>(addr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool SafeWriteInt32(uintptr_t addr, int32_t val) {
+    __try {
+        *reinterpret_cast<int32_t*>(addr) = val;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -112,12 +141,12 @@ int ClassifyPlayerCameraName(const char* name) {
     if (StartsWith(cam, "CamDash")) return CAM_DASH;
     if (StartsWith(cam, "CamPillar")) return CAM_PILLAR;
     if (StartsWith(cam, "CamInterior") || StartsWith(cam, "CamCockpit")) return CAM_COCKPIT;
-    if (std::strcmp(cam, "CamChaseFar") == 0) return CAM_CHASE_FAR;
+    if (StartsWith(cam, "CamChaseFar")) return CAM_CHASE_FAR;
     if (StartsWith(cam, "CamChase")) return CAM_CHASE_NEAR;
     return -1;
 }
 
-void ApplyActiveCameraFov(uintptr_t exeBase, uintptr_t& lastCamPtr, int& lastSlot, float& lastWrittenDeg) {
+void ApplyActiveCameraFov(uintptr_t exeBase, uintptr_t& lastCamPtr, int& lastSlot, int32_t& lastWrittenDeg) {
     uintptr_t globalObj = 0;
     if (!SafeReadPtr(exeBase + kRvaGameplayGlobal, &globalObj) || globalObj < 0x10000) {
         return;
@@ -150,70 +179,82 @@ void ApplyActiveCameraFov(uintptr_t exeBase, uintptr_t& lastCamPtr, int& lastSlo
     }
     g_lastActiveSlot.store(slot, std::memory_order_relaxed);
 
-    uintptr_t behaviour = 0;
-    if (!SafeReadPtr(activeCam + kOffCamBehaviour, &behaviour) || behaviour < 0x10000) {
+    uintptr_t behComp = 0;
+    if (!SafeReadPtr(activeCam + kOffCamBehaviour, &behComp) || behComp < 0x10000) {
         return;
     }
 
-    uintptr_t behParams = 0;
-    if (!SafeReadPtr(behaviour + kOffBehaviourParams, &behParams) || behParams < 0x10000) {
+    uintptr_t behObj = 0;
+    if (!SafeReadPtr(behComp + kOffBehaviourObj, &behObj) || behObj < 0x10000) {
         return;
     }
 
-    float curFovRad = 0.0f;
-    if (!SafeReadFloat(behParams + kOffBehParamsFovRad, &curFovRad) || curFovRad < 0.15f || curFovRad > 3.05f) {
+    int32_t curMin = 0, curMax = 0, curMid = 0;
+    if (!SafeReadInt32(behObj + kOffBehFovMinDeg, &curMin) ||
+        !SafeReadInt32(behObj + kOffBehFovMaxDeg, &curMax) ||
+        !SafeReadInt32(behObj + kOffBehFovMidDeg, &curMid)) {
+        return;
+    }
+    if (curMin < 15 || curMin > 165 || curMax < 15 || curMax > 165 || curMid < 15 || curMid > 165) {
         return;
     }
 
-    float vanillaFovRad = curFovRad;
+    VanillaFovTriple vanilla{curMin, curMax, curMid};
     {
         std::lock_guard<std::mutex> lock(g_camCacheMutex);
-        auto it = g_vanillaFovByCam.find(behParams);
-        if (it == g_vanillaFovByCam.end()) {
+        auto it = g_vanillaFovByBeh.find(behObj);
+        if (it == g_vanillaFovByBeh.end()) {
             // Keep cache bounded across race reloads
-            if (g_vanillaFovByCam.size() > 256) {
-                g_vanillaFovByCam.clear();
+            if (g_vanillaFovByBeh.size() > 256) {
+                g_vanillaFovByBeh.clear();
             }
-            g_vanillaFovByCam[behParams] = curFovRad;
-            vanillaFovRad = curFovRad;
+            g_vanillaFovByBeh[behObj] = vanilla;
         } else {
-            vanillaFovRad = it->second;
+            vanilla = it->second;
         }
     }
 
     const auto& cfg = GetSettings();
-    float desiredFovRad = (cfg.enabled && cfg.cameraFovDeg[slot] > 0.0f)
-                              ? (cfg.cameraFovDeg[slot] * kDegToRad)
-                              : vanillaFovRad;
-    float desiredFovDeg = desiredFovRad * kRadToDeg;
+    const bool overrideActive = (cfg.enabled && cfg.cameraFovDeg[slot] > 0.0f);
+    const int32_t targetDeg = overrideActive
+                                  ? static_cast<int32_t>(std::lround(cfg.cameraFovDeg[slot]))
+                                  : vanilla.midDeg;
+    const VanillaFovTriple desired = overrideActive
+                                         ? VanillaFovTriple{targetDeg, targetDeg, targetDeg}
+                                         : vanilla;
 
     if (activeCam != lastCamPtr || slot != lastSlot) {
-        float frustW = 0.0f, frustH = 0.0f;
+        float outFovRad = 0.0f, frustW = 0.0f, frustH = 0.0f;
+        SafeReadFloat(behObj + kOffBehOutFovRad, &outFovRad);
         SafeReadFloat(activeCam + kOffCamOutFrustW, &frustW);
         SafeReadFloat(activeCam + kOffCamOutFrustH, &frustH);
-        LogInfo("[Camera] Active: \"%s\" (slot=%s) curFov=%.1f vanilla=%.1f desired=%.1f outFrust=(%.4f, %.4f)",
+        LogInfo("[Camera] Active: \"%s\" (slot=%s) deg=(%d/%d/%d) vanilla=(%d/%d/%d) desired=(%d/%d/%d) liveOut=%.1f deg outFrust=(%.4f, %.4f)",
                 camName,
                 kCameraSlots[slot].iniKey,
-                curFovRad * kRadToDeg,
-                vanillaFovRad * kRadToDeg,
-                desiredFovDeg,
+                curMin, curMid, curMax,
+                vanilla.minDeg, vanilla.midDeg, vanilla.maxDeg,
+                desired.minDeg, desired.midDeg, desired.maxDeg,
+                outFovRad * kRadToDeg,
                 frustW,
                 frustH);
         lastCamPtr = activeCam;
         lastSlot = slot;
-        lastWrittenDeg = -1.0f;
+        lastWrittenDeg = -1;
     }
 
-    if (std::fabs(curFovRad - desiredFovRad) > 0.0005f) {
-        SafeWriteFloat(behParams + kOffBehParamsFovRad, desiredFovRad);
-        if (std::fabs(lastWrittenDeg - desiredFovDeg) > 0.05f) {
-            lastWrittenDeg = desiredFovDeg;
+    if (curMin != desired.minDeg || curMax != desired.maxDeg || curMid != desired.midDeg) {
+        SafeWriteInt32(behObj + kOffBehFovMinDeg, desired.minDeg);
+        SafeWriteInt32(behObj + kOffBehFovMaxDeg, desired.maxDeg);
+        SafeWriteInt32(behObj + kOffBehFovMidDeg, desired.midDeg);
+        SafeWriteFloat(behObj + kOffBehFovRad, static_cast<float>(desired.midDeg) * kDegToRad);
+
+        if (lastWrittenDeg != desired.midDeg) {
+            lastWrittenDeg = desired.midDeg;
             if (cfg.logVerbose) {
-                LogInfo("[Camera] Applied %s FOV -> %.1f deg (%.5f rad @ behParams=0x%llX)",
+                LogInfo("[Camera] Applied %s base FOV -> %d/%d/%d deg (@ behObj=0x%llX)",
                         kCameraSlots[slot].iniKey,
-                        desiredFovDeg,
-                        desiredFovRad,
-                        static_cast<unsigned long long>(behParams));
+                        desired.minDeg, desired.midDeg, desired.maxDeg,
+                        static_cast<unsigned long long>(behObj));
             }
         }
     }
@@ -235,7 +276,7 @@ void WorkerLoop() {
 
     uintptr_t lastCamPtr = 0;
     int lastSlot = -1;
-    float lastWrittenDeg = -1.0f;
+    int32_t lastWrittenDeg = -1;
 
     bool prevToggle = false;
     bool prevDec = false;
@@ -248,14 +289,14 @@ void WorkerLoop() {
         if (WasKeyPressedEdge(cfg.keyReloadConfig, prevReload)) {
             LogInfo("[Hotkey] Reloading INI...");
             LoadSettingsFromIni();
-            lastWrittenDeg = -1.0f;
+            lastWrittenDeg = -1;
             FeedbackBeep(660, 60);
         }
 
         if (WasKeyPressedEdge(cfg.keyToggleMod, prevToggle)) {
             cfg.enabled = !cfg.enabled;
             LogInfo("[Hotkey] Mod %s", cfg.enabled ? "ENABLED" : "DISABLED");
-            lastWrittenDeg = -1.0f;
+            lastWrittenDeg = -1;
             FeedbackBeep(cfg.enabled ? 990 : 440, 60);
         }
 
