@@ -44,17 +44,10 @@ struct ModSettings {
     bool enabled = true;
     bool skipIntro = false;
     bool logVerbose = true;
-    bool audioFeedback = false;
     int pollIntervalMs = 8;
 
     // [CameraFOV] per-camera FOV in degrees (0.0 = vanilla default untouched; otherwise 30..120)
     std::array<float, CAM_COUNT> cameraFovDeg = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-
-    // [Hotkeys] Win32 Virtual-Key codes (optional quick live tweaks)
-    int keyToggleMod = 0x75;      // F6
-    int keyDecreaseFov = 0x76;    // F7 (-5 deg on active camera)
-    int keyIncreaseFov = 0x77;    // F8 (+5 deg on active camera)
-    int keyReloadConfig = 0x78;   // F9
 };
 
 ModSettings& GetSettings();

@@ -45,7 +45,6 @@ HMODULE g_selfModule = nullptr;
 
 std::mutex g_camCacheMutex;
 std::unordered_map<uintptr_t, VanillaFovTriple> g_vanillaFovByBeh;
-std::atomic<int> g_lastActiveSlot{-1};
 
 bool SafeReadPtr(uintptr_t addr, uintptr_t* outPtr) {
     __try {
@@ -110,20 +109,6 @@ bool SafeReadCStr(uintptr_t addr, char* dst, size_t maxLen) {
     }
 }
 
-void FeedbackBeep(DWORD freqHz, DWORD durMs) {
-    if (GetSettings().audioFeedback) {
-        Beep(freqHz, durMs);
-    }
-}
-
-bool WasKeyPressedEdge(int vk, bool& prevState) {
-    if (vk <= 0) return false;
-    bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
-    bool pressed = down && !prevState;
-    prevState = down;
-    return pressed;
-}
-
 bool StartsWith(const char* s, const char* prefix) {
     return std::strncmp(s, prefix, std::strlen(prefix)) == 0;
 }
@@ -175,10 +160,8 @@ void ApplyActiveCameraFov(uintptr_t exeBase, uintptr_t& lastCamPtr, int& lastSlo
 
     int slot = ClassifyPlayerCameraName(camName);
     if (slot < 0) {
-        g_lastActiveSlot.store(-1, std::memory_order_relaxed);
         return;
     }
-    g_lastActiveSlot.store(slot, std::memory_order_relaxed);
 
     uintptr_t behComp = 0;
     if (!SafeReadPtr(activeCam + kOffCamBehaviour, &behComp) || behComp < 0x10000) {
@@ -262,56 +245,13 @@ void ApplyActiveCameraFov(uintptr_t exeBase, uintptr_t& lastCamPtr, int& lastSlo
 }
 
 void WorkerLoop(uintptr_t exeBase) {
-    LogInfo("Hotkeys: F6=Toggle Mod | F7/F8=Active Camera FOV -5/+5 | F9=Reload INI");
-
     uintptr_t lastCamPtr = 0;
     int lastSlot = -1;
     int32_t lastWrittenDeg = -1;
 
-    bool prevToggle = false;
-    bool prevDec = false;
-    bool prevInc = false;
-    bool prevReload = false;
-
     while (!g_stopFlag.load(std::memory_order_relaxed)) {
-        auto& cfg = GetSettings();
-
-        if (WasKeyPressedEdge(cfg.keyReloadConfig, prevReload)) {
-            LogInfo("[Hotkey] Reloading INI...");
-            LoadSettingsFromIni();
-            lastWrittenDeg = -1;
-            FeedbackBeep(660, 60);
-        }
-
-        if (WasKeyPressedEdge(cfg.keyToggleMod, prevToggle)) {
-            cfg.enabled = !cfg.enabled;
-            LogInfo("[Hotkey] Mod %s", cfg.enabled ? "ENABLED" : "DISABLED");
-            lastWrittenDeg = -1;
-            FeedbackBeep(cfg.enabled ? 990 : 440, 60);
-        }
-
-        int curSlot = g_lastActiveSlot.load(std::memory_order_relaxed);
-        bool decPressed = WasKeyPressedEdge(cfg.keyDecreaseFov, prevDec);
-        bool incPressed = WasKeyPressedEdge(cfg.keyIncreaseFov, prevInc);
-        if ((decPressed || incPressed) && curSlot >= 0 && curSlot < CAM_COUNT) {
-            float baseDeg = (cfg.cameraFovDeg[curSlot] > 0.0f)
-                                ? cfg.cameraFovDeg[curSlot]
-                                : kCameraSlots[curSlot].sliderDefaultDeg;
-            float nextDeg = std::clamp(
-                baseDeg + (incPressed ? kFovStepDeg : -kFovStepDeg),
-                kFovMinDeg,
-                kFovMaxDeg
-            );
-            cfg.cameraFovDeg[curSlot] = nextDeg;
-            cfg.enabled = true;
-            SaveCameraFovToIni(curSlot, nextDeg);
-            LogInfo("[Hotkey] %s FOV -> %.0f deg", kCameraSlots[curSlot].iniKey, nextDeg);
-            FeedbackBeep(1040, 40);
-        }
-
         ApplyActiveCameraFov(exeBase, lastCamPtr, lastSlot, lastWrittenDeg);
-
-        Sleep(static_cast<DWORD>(cfg.pollIntervalMs));
+        Sleep(static_cast<DWORD>(GetSettings().pollIntervalMs));
     }
 
     LogInfo("=== gridlegends-enhanced worker stopped ===");

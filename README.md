@@ -13,7 +13,6 @@ A drop-in 64-bit runtime enhancement mod (`d3d12.dll`) for the PC version of **G
   - **Far Chase**
 - **Native `Options → Video → Basic → Skip Intro` Toggle**: Adds a native **Skip Intro** (`Off` / `On`) toggle to **Options → Video → Basic** (persisted as `SkipIntro` in `gridlegends_enhanced.ini`). When enabled, skips the startup Codemasters logo video (`cm_logo.bk2`), legal notice, photosensitivity warning, and initial Press Any Button splash screen so the game proceeds straight to login/profile loading and **Connecting to online servers** (story/career cutscenes remain untouched).
 - **Full Native Menu Integration**: Supports Apply, Back (`Esc`/`B` or `< Back (Gameplay)`), Restore Defaults (restores exact vanilla per-camera FOVs live), controller/keyboard/mouse navigation, and automatic persistence to `gridlegends_enhanced.ini`.
-- **Optional Live Hotkeys**: `F6` toggle mod on/off, `F7`/`F8` adjust active camera FOV (`-5°`/`+5°`), `F9` reload `gridlegends_enhanced.ini`.
 
 ## Installation
 1. Ensure `GridLegends.exe` is unmodified.

@@ -87,13 +87,12 @@ bool WriteDefaultIniIfMissing() {
 
     const char* kDefaultIni =
         "; gridlegends-enhanced configuration\n"
-        "; Adjust per-camera FOV in-game under Options -> Gameplay -> Field of View\n"
-        "; or edit values below and press F9 to reload.\n\n"
+        "; Adjust settings in-game under Options -> Gameplay -> Field of View\n"
+        "; and Options -> Video -> Basic.\n\n"
         "[General]\n"
         "Enabled = true\n"
         "SkipIntro = false\n"
         "LogVerbose = true\n"
-        "AudioFeedback = false\n"
         "PollIntervalMs = 8\n\n"
         "[CameraFOV]\n"
         "; Per-camera horizontal FOV in degrees (30 to 120, step 5). 0 = vanilla default.\n"
@@ -103,13 +102,7 @@ bool WriteDefaultIniIfMissing() {
         "Pillar = 0\n"
         "Cockpit = 0\n"
         "NearChase = 0\n"
-        "FarChase = 0\n\n"
-        "[Hotkeys]\n"
-        "; Win32 Virtual-Key codes (hex or decimal). Defaults: F6..F9\n"
-        "ToggleMod = 0x75\n"
-        "DecreaseFov = 0x76\n"
-        "IncreaseFov = 0x77\n"
-        "ReloadConfig = 0x78\n";
+        "FarChase = 0\n";
 
     std::fputs(kDefaultIni, f);
     std::fclose(f);
@@ -149,7 +142,6 @@ bool LoadSettingsFromIni() {
             if (key == "Enabled") parsed.enabled = ParseBool(val, parsed.enabled);
             else if (key == "SkipIntro") parsed.skipIntro = ParseBool(val, parsed.skipIntro);
             else if (key == "LogVerbose") parsed.logVerbose = ParseBool(val, parsed.logVerbose);
-            else if (key == "AudioFeedback") parsed.audioFeedback = ParseBool(val, parsed.audioFeedback);
             else if (key == "PollIntervalMs") parsed.pollIntervalMs = ParseInt(val, parsed.pollIntervalMs);
         } else if (section == "CameraFOV") {
             for (int i = 0; i < CAM_COUNT; ++i) {
@@ -161,11 +153,6 @@ bool LoadSettingsFromIni() {
             if (key == "Dashboard" && parsed.cameraFovDeg[CAM_DASH] == 0.0f) parsed.cameraFovDeg[CAM_DASH] = SanitizeFovDeg(ParseFloat(val, 0.0f));
             else if (key == "ChaseNear" && parsed.cameraFovDeg[CAM_CHASE_NEAR] == 0.0f) parsed.cameraFovDeg[CAM_CHASE_NEAR] = SanitizeFovDeg(ParseFloat(val, 0.0f));
             else if (key == "ChaseFar" && parsed.cameraFovDeg[CAM_CHASE_FAR] == 0.0f) parsed.cameraFovDeg[CAM_CHASE_FAR] = SanitizeFovDeg(ParseFloat(val, 0.0f));
-        } else if (section == "Hotkeys") {
-            if (key == "ToggleMod") parsed.keyToggleMod = ParseInt(val, parsed.keyToggleMod);
-            else if (key == "DecreaseFov") parsed.keyDecreaseFov = ParseInt(val, parsed.keyDecreaseFov);
-            else if (key == "IncreaseFov") parsed.keyIncreaseFov = ParseInt(val, parsed.keyIncreaseFov);
-            else if (key == "ReloadConfig") parsed.keyReloadConfig = ParseInt(val, parsed.keyReloadConfig);
         }
     }
 
