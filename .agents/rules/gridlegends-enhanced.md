@@ -17,6 +17,7 @@ trigger: always_on
 4. **Keep documentation in sync**:
    - Update `README.md` (end-user-friendly) and `docs/MEMORY_MAP.md` / `docs/RESEARCH_NOTES.md` whenever adding features, INI keys, hotkeys, or verified RVAs/pointer chains.
 5. **Git hygiene**:
+   - Only create git commits when explicitly requested by the user.
    - Never commit compiled outputs, game binaries, logs, crash dumps, or release folders (`dll/build/`, `releases/`, `.cache/`, `*.dll`, `*.log`).
 
 ## Repository Layout
@@ -25,5 +26,5 @@ trigger: always_on
 - `dll/config/`: `.ini` configuration schema and persistence (`settings.h`, `settings_io.cpp`).
 - `dll/camera/`: Per-camera FOV runtime controller (`fov_controller.h`, `fov_controller.cpp`).
 - `dll/menus/`: Native `Options → Gameplay → Field of View` sub-menu injector (`gameplay_fov_menu.h`, `gameplay_fov_menu.cpp`).
-- `tools/`: Shared baseline exe metadata and path utilities (`common.py`).
+- `tools/`: Shared baseline exe metadata (`common.py`) and cached offline x64 disassembler/analyzer (`safe_disasm.py`, backed by `.cache/gridlegends_cache.sqlite`).
 - `docs/` & `.agents/`: Technical memory map, research notes, and AI rules/playbook.

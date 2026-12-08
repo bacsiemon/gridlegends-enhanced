@@ -2,17 +2,33 @@
 
 ## Fast Workflow
 1. **Check existing maps first**: Read `docs/MEMORY_MAP.md` and `docs/RESEARCH_NOTES.md`.
-2. **Build & verify exports offline**:
+2. **Use the cached offline disassembler (`.cache/gridlegends_cache.sqlite`)**:
+   - Snapshot unpacked `.udata`/`.rdata`/`.srdata` once while `GridLegends.exe` is running (read-only `ReadProcessMemory`, ~0.4s):
+     ```powershell
+     py tools\safe_disasm.py --snapshot
+     ```
+   - Run offline disassembly, function-bound resolution, caller scans, string searches, xref lookups, and vtable dumps anytime (even with the game closed):
+     ```powershell
+     py tools\safe_disasm.py --func 0x140DD5A60 --max-lines 80
+     py tools\safe_disasm.py 0x140DF3B20 0x140DF3BC0
+     py tools\safe_disasm.py --callers 0x140EC8990 --limit 30
+     py tools\safe_disasm.py --strings lng_bumper_camera
+     py tools\safe_disasm.py --xrefs 0x141A763D0
+     py tools\safe_disasm.py --vtable 0x1418489F8 --count 28
+     py tools\safe_disasm.py --status
+     ```
+   - Optional: run `py tools\safe_disasm.py --build-index` once to populate the full `.udata` SQLite `insns` table for arbitrary `SELECT va, asm FROM insns WHERE asm LIKE ... LIMIT 20` queries.
+3. **Build & verify exports offline**:
    ```powershell
    py build_dll.py --stage
    ```
-3. **Deploy to game folder** (close `GridLegends.exe` first):
+4. **Deploy to game folder** (close `GridLegends.exe` first):
    ```powershell
    py build_dll.py --apply
    py build_dll.py --verify
    ```
-4. **Inspect runtime logs**: Read `D:\Games\Legit Games\GridLegends\gridlegends_enhanced.log` after testing in-game.
-5. **Uninstall cleanly**:
+5. **Inspect runtime logs**: Read `D:\Games\Legit Games\GridLegends\gridlegends_enhanced.log` after testing in-game.
+6. **Uninstall cleanly**:
    ```powershell
    py build_dll.py --restore
    ```
