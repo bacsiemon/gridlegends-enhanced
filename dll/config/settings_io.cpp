@@ -91,6 +91,7 @@ bool WriteDefaultIniIfMissing() {
         "; or edit values below and press F9 to reload.\n\n"
         "[General]\n"
         "Enabled = true\n"
+        "SkipIntro = false\n"
         "LogVerbose = true\n"
         "AudioFeedback = false\n"
         "PollIntervalMs = 8\n\n"
@@ -146,6 +147,7 @@ bool LoadSettingsFromIni() {
 
         if (section == "General") {
             if (key == "Enabled") parsed.enabled = ParseBool(val, parsed.enabled);
+            else if (key == "SkipIntro") parsed.skipIntro = ParseBool(val, parsed.skipIntro);
             else if (key == "LogVerbose") parsed.logVerbose = ParseBool(val, parsed.logVerbose);
             else if (key == "AudioFeedback") parsed.audioFeedback = ParseBool(val, parsed.audioFeedback);
             else if (key == "PollIntervalMs") parsed.pollIntervalMs = ParseInt(val, parsed.pollIntervalMs);
@@ -170,8 +172,9 @@ bool LoadSettingsFromIni() {
     parsed.pollIntervalMs = std::clamp(parsed.pollIntervalMs, 1, 100);
     g_settings = parsed;
     LogInfo(
-        "Loaded settings: enabled=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f",
+        "Loaded settings: enabled=%d skipIntro=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f",
         g_settings.enabled ? 1 : 0,
+        g_settings.skipIntro ? 1 : 0,
         g_settings.cameraFovDeg[CAM_BUMPER],
         g_settings.cameraFovDeg[CAM_BONNET],
         g_settings.cameraFovDeg[CAM_DASH],
@@ -206,6 +209,11 @@ bool SaveAllCameraFovsToIni() {
         }
     }
     return ok;
+}
+
+bool SaveSkipIntroToIni(bool skipIntro) {
+    const std::wstring path = GetIniFilePath();
+    return WritePrivateProfileStringW(L"General", L"SkipIntro", skipIntro ? L"true" : L"false", path.c_str()) != 0;
 }
 
 } // namespace glmod

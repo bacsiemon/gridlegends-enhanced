@@ -40,8 +40,10 @@ set(GL_MOD_SOURCES
     # Camera & FOV
     dll/camera/fov_controller.cpp
 
-    # Native menus
+    # Native menus & boot flow
     dll/menus/gameplay_fov_menu.cpp
+    dll/menus/video_options_menu.cpp
+    dll/menus/intro_skip.cpp
 )
 
 add_library(d3d12 SHARED ${GL_MOD_SOURCES})

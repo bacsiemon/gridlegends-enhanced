@@ -11,13 +11,14 @@ A drop-in 64-bit runtime enhancement mod (`d3d12.dll`) for the PC version of **G
   - **Cockpit**
   - **Near Chase**
   - **Far Chase**
+- **Native `Options → Video → Basic → Skip Intro` Toggle**: Adds a native **Skip Intro** (`Off` / `On`) toggle to **Options → Video → Basic** (persisted as `SkipIntro` in `gridlegends_enhanced.ini`). When enabled, skips the startup Codemasters logo video (`cm_logo.bk2`), legal notice, photosensitivity warning, and initial Press Any Button splash screen so the game proceeds straight to login/profile loading and **Connecting to online servers** (story/career cutscenes remain untouched).
 - **Full Native Menu Integration**: Supports Apply, Back (`Esc`/`B` or `< Back (Gameplay)`), Restore Defaults (restores exact vanilla per-camera FOVs live), controller/keyboard/mouse navigation, and automatic persistence to `gridlegends_enhanced.ini`.
 - **Optional Live Hotkeys**: `F6` toggle mod on/off, `F7`/`F8` adjust active camera FOV (`-5°`/`+5°`), `F9` reload `gridlegends_enhanced.ini`.
 
 ## Installation
 1. Ensure `GridLegends.exe` is unmodified.
 2. Copy `d3d12.dll` from `releases/` into your GRID Legends folder (next to `GridLegends.exe`).
-3. Launch the game normally and open **Options → Gameplay → Field of View**.
+3. Launch the game normally and configure settings in **Options → Gameplay → Field of View** and **Options → Video → Basic**.
 
 To uninstall, delete `d3d12.dll` (and optionally `gridlegends_enhanced.ini` / `gridlegends_enhanced.log`) from your GRID Legends folder.
 

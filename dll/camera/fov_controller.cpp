@@ -2,6 +2,8 @@
 #include "config/settings.h"
 #include "core/logger.h"
 #include "menus/gameplay_fov_menu.h"
+#include "menus/intro_skip.h"
+#include "menus/video_options_menu.h"
 
 #include <algorithm>
 #include <atomic>
@@ -259,18 +261,7 @@ void ApplyActiveCameraFov(uintptr_t exeBase, uintptr_t& lastCamPtr, int& lastSlo
     }
 }
 
-void WorkerLoop() {
-    InitLogger(GetGameDirectory() + L"\\gridlegends_enhanced.log");
-    LogInfo("=== gridlegends-enhanced worker started ===");
-
-    uintptr_t exeBase = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    LogInfo("GridLegends.exe base=0x%llX", static_cast<unsigned long long>(exeBase));
-
-    LoadSettingsFromIni();
-
-    // Install Denuvo-safe .srdata hooks for Options -> Gameplay -> Field of View
-    InstallGameplayFovMenuHooks(exeBase);
-
+void WorkerLoop(uintptr_t exeBase) {
     LogInfo("Hotkeys: F6=Toggle Mod | F7/F8=Active Camera FOV -5/+5 | F9=Reload INI");
 
     uintptr_t lastCamPtr = 0;
@@ -350,7 +341,22 @@ void StartModWorker(HMODULE selfModule) {
     std::call_once(s_startOnce, [selfModule]() {
         g_selfModule = selfModule;
         g_stopFlag.store(false, std::memory_order_relaxed);
-        g_workerThread = std::thread(WorkerLoop);
+
+        // Initialize logger, INI settings, and all Denuvo-safe .srdata hooks synchronously
+        // right after D3D12CreateDevice succeeds so BootFlow hooks are always in place
+        // before the first intro screen is created.
+        InitLogger(GetGameDirectory() + L"\\gridlegends_enhanced.log");
+        LogInfo("=== gridlegends-enhanced initialized ===");
+
+        uintptr_t exeBase = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        LogInfo("GridLegends.exe base=0x%llX", static_cast<unsigned long long>(exeBase));
+
+        LoadSettingsFromIni();
+        InstallSkipIntroHooks(exeBase);
+        InstallGameplayFovMenuHooks(exeBase);
+        InstallVideoOptionsMenuHooks(exeBase);
+
+        g_workerThread = std::thread(WorkerLoop, exeBase);
     });
 }
 

@@ -42,6 +42,7 @@ inline constexpr float kFovStepDeg = 5.0f;
 struct ModSettings {
     // [General]
     bool enabled = true;
+    bool skipIntro = false;
     bool logVerbose = true;
     bool audioFeedback = false;
     int pollIntervalMs = 8;
@@ -64,5 +65,6 @@ bool LoadSettingsFromIni();
 bool WriteDefaultIniIfMissing();
 bool SaveCameraFovToIni(int slot, float deg);
 bool SaveAllCameraFovsToIni();
+bool SaveSkipIntroToIni(bool skipIntro);
 
 } // namespace glmod
