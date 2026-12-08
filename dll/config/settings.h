@@ -10,6 +10,7 @@ struct ModSettings {
     // [General]
     bool enabled = true;
     bool logVerbose = true;
+    bool audioFeedback = true;
 
     // [FOV]
     bool fovOverrideEnabled = false;
@@ -19,11 +20,21 @@ struct ModSettings {
     float maxFovScale = 1.60f;
     int pollIntervalMs = 16;
 
-    // [Pointer] optional pre-configured pointer chain (module RVA + deref offsets)
+    // [CameraFOV] per-camera overrides (0.0 = use vanilla / unchanged)
+    float fovBumper = 0.0f;
+    float fovBonnet = 0.0f;
+    float fovCockpit = 0.0f;
+    float fovDashboard = 0.0f;
+    float fovChaseNear = 0.0f;
+    float fovChaseFar = 0.0f;
+
+    // [Pointer] optional pre-configured pointer chains (module RVA + deref offsets)
     uint64_t pointerBaseRva = 0;
     std::vector<int64_t> pointerOffsets;
+    uint64_t activeCamBaseRva = 0;
+    std::vector<int64_t> activeCamOffsets;
 
-    // [Scanner] built-in runtime float scanner for discovering the FOV address
+    // [Scanner] built-in runtime discovery tools
     bool scannerEnabled = true;
     std::vector<float> scannerSequence = {0.65f, 0.55f, 0.75f, 0.85f};
     float scannerTolerance = 0.0005f;
@@ -33,8 +44,9 @@ struct ModSettings {
     int keyDecreaseFov = 0x76;    // F7
     int keyIncreaseFov = 0x77;    // F8
     int keyReloadConfig = 0x78;   // F9
-    int keyScanStep = 0x79;       // F10
-    int keyScanReset = 0x7A;      // F11
+    int keyFovScanStep = 0x79;    // F10 (Shift+F10 resets)
+    int keyCamScanStep = 0x7A;    // F11 (Shift+F11 resets)
+    int keyUiProbe = 0x7B;        // F12 (Options -> Gameplay memory probe)
 };
 
 ModSettings& GetSettings();

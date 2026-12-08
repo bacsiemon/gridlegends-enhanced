@@ -34,6 +34,15 @@ bool SafeReadFloat(uintptr_t addr, float* outVal) {
     }
 }
 
+bool SafeReadI32(uintptr_t addr, int32_t* outVal) {
+    __try {
+        *outVal = *reinterpret_cast<const int32_t*>(addr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool SafeWriteFloat(uintptr_t addr, float val) {
     __try {
         *reinterpret_cast<float*>(addr) = val;
@@ -41,6 +50,16 @@ bool SafeWriteFloat(uintptr_t addr, float val) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+void FeedbackBeep(DWORD freqHz, DWORD durMs) {
+    if (GetSettings().audioFeedback) {
+        Beep(freqHz, durMs);
+    }
+}
+
+bool IsShiftDown() {
+    return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 }
 
 bool WasKeyPressedEdge(int vk, bool& prevState) {
@@ -51,22 +70,20 @@ bool WasKeyPressedEdge(int vk, bool& prevState) {
     return pressed;
 }
 
-uintptr_t ResolveConfiguredPointer(uintptr_t exeBase) {
-    const auto& cfg = GetSettings();
-    if (cfg.pointerBaseRva == 0 || exeBase == 0) {
+uintptr_t ResolvePointerChain(uintptr_t exeBase, uint64_t baseRva, const std::vector<int64_t>& offsets) {
+    if (baseRva == 0 || exeBase == 0) {
         return 0;
     }
-    uintptr_t cur = exeBase + static_cast<uintptr_t>(cfg.pointerBaseRva);
-    if (cfg.pointerOffsets.empty()) {
-        // Direct static float at GridLegends.exe + BaseRva
+    uintptr_t cur = exeBase + static_cast<uintptr_t>(baseRva);
+    if (offsets.empty()) {
         return cur;
     }
-    for (size_t i = 0; i < cfg.pointerOffsets.size(); ++i) {
+    for (size_t i = 0; i < offsets.size(); ++i) {
         uintptr_t next = 0;
         if (!SafeReadPtr(cur, &next) || next < 0x10000) {
             return 0;
         }
-        cur = static_cast<uintptr_t>(static_cast<int64_t>(next) + cfg.pointerOffsets[i]);
+        cur = static_cast<uintptr_t>(static_cast<int64_t>(next) + offsets[i]);
     }
     return cur;
 }
@@ -98,16 +115,20 @@ void WorkerLoop() {
             selfSize);
 
     LoadSettingsFromIni();
+    LogInfo("Hotkeys: F6=Toggle | F7/F8=FOV -/+ | F9=Reload INI | F10=FovScan (Shift=Reset) | F11=CamScan (Shift=Reset) | F12=OptionsUI Probe");
 
     FovScanner scanner;
     uintptr_t discoveredFovAddr = 0;
+    uintptr_t discoveredCamAddr = 0;
+    int32_t lastLoggedCamId = -999;
 
     bool prevToggle = false;
     bool prevDec = false;
     bool prevInc = false;
     bool prevReload = false;
-    bool prevScanStep = false;
-    bool prevScanReset = false;
+    bool prevFovScan = false;
+    bool prevCamScan = false;
+    bool prevUiProbe = false;
 
     while (!g_stopFlag.load(std::memory_order_relaxed)) {
         auto& cfg = GetSettings();
@@ -115,6 +136,7 @@ void WorkerLoop() {
         if (WasKeyPressedEdge(cfg.keyReloadConfig, prevReload)) {
             LogInfo("[Hotkey] Reloading INI...");
             LoadSettingsFromIni();
+            FeedbackBeep(660, 70);
         }
 
         if (WasKeyPressedEdge(cfg.keyToggleMod, prevToggle)) {
@@ -122,56 +144,104 @@ void WorkerLoop() {
             LogInfo("[Hotkey] FOV override %s (target=%.3f)",
                     cfg.fovOverrideEnabled ? "ENABLED" : "DISABLED",
                     cfg.targetFovScale);
+            FeedbackBeep(cfg.fovOverrideEnabled ? 990 : 440, 70);
         }
 
-        if (WasKeyPressedEdge(cfg.keyScanReset, prevScanReset)) {
-            scanner.Reset();
-            discoveredFovAddr = 0;
-        }
-
-        if (WasKeyPressedEdge(cfg.keyScanStep, prevScanStep)) {
-            uintptr_t found = scanner.RunNextStep(selfBase, selfSize);
-            if (found != 0) {
-                discoveredFovAddr = found;
-                float currentVal = 0.0f;
-                if (SafeReadFloat(discoveredFovAddr, &currentVal)) {
-                    cfg.targetFovScale = std::clamp(currentVal, cfg.minFovScale, cfg.maxFovScale);
+        if (WasKeyPressedEdge(cfg.keyFovScanStep, prevFovScan)) {
+            if (IsShiftDown()) {
+                scanner.ResetFovScan();
+                discoveredFovAddr = 0;
+                FeedbackBeep(330, 110);
+            } else {
+                uintptr_t found = scanner.RunNextFovStep(selfBase, selfSize);
+                if (found != 0) {
+                    discoveredFovAddr = found;
+                    float currentVal = 0.0f;
+                    if (SafeReadFloat(discoveredFovAddr, &currentVal)) {
+                        cfg.targetFovScale = std::clamp(currentVal, cfg.minFovScale, cfg.maxFovScale);
+                    }
+                    LogInfo("[FOV] Bound live scanner address 0x%llX (current=%.3f). Use F7/F8 to test FOV!",
+                            static_cast<unsigned long long>(discoveredFovAddr),
+                            cfg.targetFovScale);
+                    FeedbackBeep(880, 70);
+                    FeedbackBeep(1320, 100);
+                } else if (scanner.GetFovCandidateCount() == 0) {
+                    FeedbackBeep(260, 140);
+                } else {
+                    FeedbackBeep(880, 70);
                 }
-                LogInfo("[FOV] Bound live scanner address 0x%llX (current=%.3f). Use F7/F8 to test FOV!",
-                        static_cast<unsigned long long>(discoveredFovAddr),
-                        cfg.targetFovScale);
             }
         }
 
-        uintptr_t activeAddr = ResolveConfiguredPointer(exeBase);
-        if (activeAddr == 0) {
-            activeAddr = discoveredFovAddr;
+        if (WasKeyPressedEdge(cfg.keyCamScanStep, prevCamScan)) {
+            if (IsShiftDown()) {
+                scanner.ResetCamScan();
+                discoveredCamAddr = 0;
+                lastLoggedCamId = -999;
+                FeedbackBeep(330, 110);
+            } else {
+                uintptr_t found = scanner.RunNextCamStep(selfBase, selfSize);
+                if (found != 0) {
+                    discoveredCamAddr = found;
+                    FeedbackBeep(880, 70);
+                    FeedbackBeep(1320, 100);
+                } else if (scanner.GetCamCandidateCount() == 0) {
+                    FeedbackBeep(260, 140);
+                } else {
+                    FeedbackBeep(780, 70);
+                }
+            }
+        }
+
+        if (WasKeyPressedEdge(cfg.keyUiProbe, prevUiProbe)) {
+            FeedbackBeep(660, 60);
+            scanner.RunOptionsUiProbe(selfBase, selfSize);
+            FeedbackBeep(1100, 90);
+        }
+
+        uintptr_t activeFovAddr = ResolvePointerChain(exeBase, cfg.pointerBaseRva, cfg.pointerOffsets);
+        if (activeFovAddr == 0) {
+            activeFovAddr = discoveredFovAddr;
+        }
+
+        uintptr_t activeCamAddr = ResolvePointerChain(exeBase, cfg.activeCamBaseRva, cfg.activeCamOffsets);
+        if (activeCamAddr == 0) {
+            activeCamAddr = discoveredCamAddr;
+        }
+        if (activeCamAddr != 0) {
+            int32_t camId = -1;
+            if (SafeReadI32(activeCamAddr, &camId) && camId != lastLoggedCamId) {
+                lastLoggedCamId = camId;
+                LogInfo("[Camera] Active Camera ID changed -> %d (addr=0x%llX)",
+                        camId, static_cast<unsigned long long>(activeCamAddr));
+            }
         }
 
         bool adjusted = false;
         if (WasKeyPressedEdge(cfg.keyDecreaseFov, prevDec)) {
             cfg.targetFovScale = std::clamp(cfg.targetFovScale - cfg.fovStep, cfg.minFovScale, cfg.maxFovScale);
-            if (activeAddr != 0) cfg.fovOverrideEnabled = true;
+            if (activeFovAddr != 0) cfg.fovOverrideEnabled = true;
             adjusted = true;
         }
         if (WasKeyPressedEdge(cfg.keyIncreaseFov, prevInc)) {
             cfg.targetFovScale = std::clamp(cfg.targetFovScale + cfg.fovStep, cfg.minFovScale, cfg.maxFovScale);
-            if (activeAddr != 0) cfg.fovOverrideEnabled = true;
+            if (activeFovAddr != 0) cfg.fovOverrideEnabled = true;
             adjusted = true;
         }
         if (adjusted) {
             LogInfo("[Hotkey] TargetFovScale=%.3f (override=%d, addr=0x%llX)",
                     cfg.targetFovScale,
                     cfg.fovOverrideEnabled ? 1 : 0,
-                    static_cast<unsigned long long>(activeAddr));
+                    static_cast<unsigned long long>(activeFovAddr));
             SaveFovScaleToIni(cfg.targetFovScale);
+            FeedbackBeep(1040, 45);
         }
 
-        if (cfg.enabled && cfg.fovOverrideEnabled && activeAddr != 0) {
+        if (cfg.enabled && cfg.fovOverrideEnabled && activeFovAddr != 0) {
             float curVal = 0.0f;
-            if (SafeReadFloat(activeAddr, &curVal)) {
+            if (SafeReadFloat(activeFovAddr, &curVal)) {
                 if (std::fabs(curVal - cfg.targetFovScale) > 1e-4f) {
-                    SafeWriteFloat(activeAddr, cfg.targetFovScale);
+                    SafeWriteFloat(activeFovAddr, cfg.targetFovScale);
                 }
             }
         }

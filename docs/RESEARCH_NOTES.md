@@ -3,6 +3,7 @@
 ## Engine & Asset Packaging
 - **Engine:** Codemasters EGO Engine 4.0+ (64-bit, Direct3D 12).
 - **Camera / Game Configs:** Unlike older EGO titles (e.g., *GRID Autosport*), loose `cameras.xml` files are not present on disk. Core databases and camera configs live inside the encrypted `game.dat` (36 MB) + `game.daf` archive.
+- **UI Templates (`ui_templates.erp`):** Unencrypted `ERPK` v4 archive containing Zstandard-compressed JSON templates. `eaid://ui_package/templates/screens/frontend/main_menu_options_gameplay_screen.uitemplate` is a generic `smart_screen` shell (`button_list` `StackerElement` + `smart_panel` `NullElement`); individual option entries (such as `Field of View (Driver Head Camera)`) are populated dynamically at runtime by C++ code inside `GridLegends.exe`.
 - **Per-Car `.erp` Files:** `asset_groups/vehicle_package/cars/<car>/<car>.erp` are unencrypted `ERPK` v4 archives with Zstandard (`28 B5 2F FD`) compressed resources (meshes, textures, materials, `VehicleIntView`, `WOInstances`), not global camera FOV definitions.
 - **User Config:** `Documents\My Games\GRID Legends\hardwaresettings\hardware_settings_config.xml` only controls graphics, audio, mirrors, and motion/UDP telemetry; it has no FOV key.
 

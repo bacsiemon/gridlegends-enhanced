@@ -123,7 +123,8 @@ bool WriteDefaultIniIfMissing() {
         "; Press F9 in-game to reload this file.\n\n"
         "[General]\n"
         "Enabled = true\n"
-        "LogVerbose = true\n\n"
+        "LogVerbose = true\n"
+        "AudioFeedback = true\n\n"
         "[FOV]\n"
         "; Set OverrideEnabled = true once a valid FOV address or pointer is active.\n"
         "OverrideEnabled = false\n"
@@ -133,24 +134,36 @@ bool WriteDefaultIniIfMissing() {
         "MinScale = 0.25\n"
         "MaxScale = 1.60\n"
         "PollIntervalMs = 16\n\n"
+        "[CameraFOV]\n"
+        "; Per-camera FOV overrides (0.0 = vanilla / unchanged).\n"
+        "Bumper = 0.0\n"
+        "Bonnet = 0.0\n"
+        "Cockpit = 0.0\n"
+        "Dashboard = 0.0\n"
+        "ChaseNear = 0.0\n"
+        "ChaseFar = 0.0\n\n"
         "[Pointer]\n"
-        "; Filled once the runtime FOV pointer chain is mapped for GridLegends.exe.\n"
+        "; Populated once runtime pointer chains are mapped for GridLegends.exe.\n"
         "BaseRva = 0x0\n"
-        "Offsets = \n\n"
+        "Offsets = \n"
+        "ActiveCamBaseRva = 0x0\n"
+        "ActiveCamOffsets = \n\n"
         "[Scanner]\n"
-        "; In-game discovery helper: set in-game FOV to each value in Sequence and press F10.\n"
-        "; Press F11 to reset the scan back to step 1.\n"
+        "; F10 = FOV float scan step (Shift+F10 resets)\n"
+        "; F11 = Active Camera ID scan step (Shift+F11 resets)\n"
+        "; F12 = Options -> Gameplay UI memory probe\n"
         "Enabled = true\n"
         "Sequence = 0.65, 0.55, 0.75, 0.85\n"
         "Tolerance = 0.0005\n\n"
         "[Hotkeys]\n"
-        "; Win32 Virtual-Key codes (hex or decimal). Defaults: F6..F11\n"
+        "; Win32 Virtual-Key codes (hex or decimal). Defaults: F6..F12\n"
         "ToggleMod = 0x75\n"
         "DecreaseFov = 0x76\n"
         "IncreaseFov = 0x77\n"
         "ReloadConfig = 0x78\n"
-        "ScanStep = 0x79\n"
-        "ScanReset = 0x7A\n";
+        "FovScanStep = 0x79\n"
+        "CamScanStep = 0x7A\n"
+        "UiProbe = 0x7B\n";
 
     std::fputs(kDefaultIni, f);
     std::fclose(f);
@@ -189,6 +202,7 @@ bool LoadSettingsFromIni() {
         if (section == "General") {
             if (key == "Enabled") parsed.enabled = ParseBool(val, parsed.enabled);
             else if (key == "LogVerbose") parsed.logVerbose = ParseBool(val, parsed.logVerbose);
+            else if (key == "AudioFeedback") parsed.audioFeedback = ParseBool(val, parsed.audioFeedback);
         } else if (section == "FOV") {
             if (key == "OverrideEnabled") parsed.fovOverrideEnabled = ParseBool(val, parsed.fovOverrideEnabled);
             else if (key == "TargetFovScale") parsed.targetFovScale = ParseFloat(val, parsed.targetFovScale);
@@ -196,9 +210,18 @@ bool LoadSettingsFromIni() {
             else if (key == "MinScale") parsed.minFovScale = ParseFloat(val, parsed.minFovScale);
             else if (key == "MaxScale") parsed.maxFovScale = ParseFloat(val, parsed.maxFovScale);
             else if (key == "PollIntervalMs") parsed.pollIntervalMs = ParseInt(val, parsed.pollIntervalMs);
+        } else if (section == "CameraFOV") {
+            if (key == "Bumper") parsed.fovBumper = ParseFloat(val, parsed.fovBumper);
+            else if (key == "Bonnet") parsed.fovBonnet = ParseFloat(val, parsed.fovBonnet);
+            else if (key == "Cockpit") parsed.fovCockpit = ParseFloat(val, parsed.fovCockpit);
+            else if (key == "Dashboard") parsed.fovDashboard = ParseFloat(val, parsed.fovDashboard);
+            else if (key == "ChaseNear") parsed.fovChaseNear = ParseFloat(val, parsed.fovChaseNear);
+            else if (key == "ChaseFar") parsed.fovChaseFar = ParseFloat(val, parsed.fovChaseFar);
         } else if (section == "Pointer") {
             if (key == "BaseRva") parsed.pointerBaseRva = ParseU64(val, parsed.pointerBaseRva);
             else if (key == "Offsets") parsed.pointerOffsets = ParseOffsets(val);
+            else if (key == "ActiveCamBaseRva") parsed.activeCamBaseRva = ParseU64(val, parsed.activeCamBaseRva);
+            else if (key == "ActiveCamOffsets") parsed.activeCamOffsets = ParseOffsets(val);
         } else if (section == "Scanner") {
             if (key == "Enabled") parsed.scannerEnabled = ParseBool(val, parsed.scannerEnabled);
             else if (key == "Sequence") {
@@ -210,8 +233,9 @@ bool LoadSettingsFromIni() {
             else if (key == "DecreaseFov") parsed.keyDecreaseFov = ParseInt(val, parsed.keyDecreaseFov);
             else if (key == "IncreaseFov") parsed.keyIncreaseFov = ParseInt(val, parsed.keyIncreaseFov);
             else if (key == "ReloadConfig") parsed.keyReloadConfig = ParseInt(val, parsed.keyReloadConfig);
-            else if (key == "ScanStep") parsed.keyScanStep = ParseInt(val, parsed.keyScanStep);
-            else if (key == "ScanReset") parsed.keyScanReset = ParseInt(val, parsed.keyScanReset);
+            else if (key == "FovScanStep" || key == "ScanStep") parsed.keyFovScanStep = ParseInt(val, parsed.keyFovScanStep);
+            else if (key == "CamScanStep") parsed.keyCamScanStep = ParseInt(val, parsed.keyCamScanStep);
+            else if (key == "UiProbe") parsed.keyUiProbe = ParseInt(val, parsed.keyUiProbe);
         }
     }
 
@@ -222,7 +246,7 @@ bool LoadSettingsFromIni() {
 
     g_settings = std::move(parsed);
     LogInfo(
-        "Loaded settings: enabled=%d override=%d targetFov=%.3f step=%.3f range=[%.2f..%.2f] baseRva=0x%llX offsets=%zu scanner=%d",
+        "Loaded settings: enabled=%d override=%d targetFov=%.3f step=%.3f range=[%.2f..%.2f] baseRva=0x%llX camRva=0x%llX scanner=%d",
         g_settings.enabled ? 1 : 0,
         g_settings.fovOverrideEnabled ? 1 : 0,
         g_settings.targetFovScale,
@@ -230,7 +254,7 @@ bool LoadSettingsFromIni() {
         g_settings.minFovScale,
         g_settings.maxFovScale,
         static_cast<unsigned long long>(g_settings.pointerBaseRva),
-        g_settings.pointerOffsets.size(),
+        static_cast<unsigned long long>(g_settings.activeCamBaseRva),
         g_settings.scannerEnabled ? 1 : 0
     );
     return true;

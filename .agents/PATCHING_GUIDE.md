@@ -17,15 +17,12 @@
    py build_dll.py --restore
    ```
 
-## Discovering Runtime FOV Addresses (Built-In Scanner)
+## Discovering Runtime FOV, Camera ID, and Options UI (Built-In Probes)
 1. Deploy `d3d12.dll` (`py build_dll.py --apply`) and launch GRID Legends into a Practice Session.
-2. Open Camera/Display settings, set the in-game FOV slider to **65**, apply, and press **`F10`**.
-3. Change the in-game FOV slider to **55**, apply, and press **`F10`**.
-4. Repeat for **75** (`F10`) and **85** (`F10`). (Press **`F11`** anytime to reset back to step 1.)
-5. Check `gridlegends_enhanced.log`:
-   - Once narrowed to `<= 8` candidates, the scanner logs static vs. heap status, neighboring float values (`-0x10..+0x10`), and 1-level static pointers inside `GridLegends.exe`.
-   - Once narrowed to `1` candidate, it automatically binds the live address so **`F7`/`F8`** immediately test FOV changes in-game.
-6. Record the verified RVA / pointer chain in `docs/MEMORY_MAP.md` and `gridlegends_enhanced.ini` (`[Pointer]`).
+2. **Options → Gameplay UI Probe (`F12`):** Open **Options → Gameplay** (where `Field of View (Driver Head Camera)` is visible) and press **`F12`**. Wait for the second beep; this logs string addresses and referencing heap/vtable pointers.
+3. **FOV Float Scanner (`F10`, `Shift+F10` resets):** In **Options → Gameplay**, set `Field of View (Driver Head Camera)` to **65** → apply → press **`F10`**, then **55** → **`F10`**, **75** → **`F10`**, **85** → **`F10`**. Once narrowed to 1 candidate (double rising beep), **`F7`/`F8`** immediately test live FOV changes.
+4. **Active Camera ID Scanner (`F11`, `Shift+F11` resets):** Back on track, cycle to a non-default camera (**Cam A**, e.g. Bonnet) → press **`F11`**, switch to **Cam B** (e.g. Cockpit) → **`F11`**, switch to **Cam C** (e.g. Chase Near) → **`F11`**, then cycle back to **Cam A** → **`F11`**.
+5. Inspect `D:\Games\Legit Games\GridLegends\gridlegends_enhanced.log` and record verified RVAs / pointer chains / UI object layouts in `docs/MEMORY_MAP.md`.
 
 ## x64 Proxy & Denuvo Pitfalls
 - **Never link `d3d12.lib`**: Our output DLL *is* `d3d12.dll`. Load `System32\d3d12.dll` dynamically via `GetSystemDirectoryW` + `LoadLibraryW`.

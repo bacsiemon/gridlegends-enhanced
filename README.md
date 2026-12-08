@@ -3,8 +3,11 @@
 A drop-in 64-bit runtime enhancement mod (`d3d12.dll`) for the PC version of **GRID Legends**. All features run in memory without modifying `GridLegends.exe`.
 
 ## Planned & Current Features
-- **Custom Field of View (FOV)**: Extend FOV beyond the in-game slider limits with live hotkeys (`F6` toggle, `F7`/`F8` adjust, `F9` reload config) and persistent `.ini` settings (`gridlegends_enhanced.ini`).
-- **Built-In Runtime Discovery Mode**: Press `F10` across in-game FOV slider steps (`65` → `55` → `75` → `85`, `F11` to reset) to isolate and log the live FOV float address and static pointer candidates to `gridlegends_enhanced.log`.
+- **Per-Camera Field of View (`Field of View (Camera Options)`)**: Independent FOV settings for each camera view (Bumper, Bonnet, Cockpit, Dashboard, Chase Near, Chase Far) with persistent `.ini` settings (`gridlegends_enhanced.ini`) and live hotkeys (`F6` toggle, `F7`/`F8` adjust, `F9` reload config).
+- **Built-In Runtime Discovery Probes**:
+  - `F10` (`Shift+F10` reset): Isolate the live FOV float address and static pointer candidates (`65` → `55` → `75` → `85`).
+  - `F11` (`Shift+F11` reset): Isolate the live Active Camera ID and nearby camera struct FOV floats.
+  - `F12`: Probe `Options → Gameplay` UI strings and runtime objects in memory.
 
 ## Installation
 1. Ensure `GridLegends.exe` is unmodified.
