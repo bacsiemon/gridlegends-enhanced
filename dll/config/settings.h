@@ -1,52 +1,59 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
-#include <vector>
 
 namespace glmod {
+
+enum CameraSlot : int {
+    CAM_BUMPER = 0,
+    CAM_BONNET = 1,
+    CAM_DASH = 2,
+    CAM_PILLAR = 3,
+    CAM_COCKPIT = 4,
+    CAM_CHASE_NEAR = 5,
+    CAM_CHASE_FAR = 6,
+    CAM_COUNT = 7
+};
+
+struct CameraSlotInfo {
+    const char* iniKey;
+    const char* lngKey;
+    const char* fallbackLabel;
+    float vanillaDefaultDeg;
+    float sliderDefaultDeg;
+};
+
+inline constexpr std::array<CameraSlotInfo, CAM_COUNT> kCameraSlots = {{
+    {"Bumper",    "lng_bumper_camera",    "Bumper",     79.0f, 80.0f},
+    {"Bonnet",    "lng_bonnet_camera",    "Bonnet",     88.0f, 90.0f},
+    {"Dash",      "lng_dash_camera",      "Dash",       82.0f, 80.0f},
+    {"Pillar",    "lng_pillar_camera",    "Pillar",     82.0f, 80.0f},
+    {"Cockpit",   "lng_cockpit_camera",   "Cockpit",    77.0f, 75.0f},
+    {"NearChase", "lng_nearchase_camera", "Near Chase", 70.0f, 70.0f},
+    {"FarChase",  "lng_farchase_camera",  "Far Chase",  70.0f, 70.0f},
+}};
+
+inline constexpr float kFovMinDeg = 30.0f;
+inline constexpr float kFovMaxDeg = 120.0f;
+inline constexpr float kFovStepDeg = 5.0f;
 
 struct ModSettings {
     // [General]
     bool enabled = true;
     bool logVerbose = true;
-    bool audioFeedback = true;
+    bool audioFeedback = false;
+    int pollIntervalMs = 8;
 
-    // [FOV]
-    bool fovOverrideEnabled = false;
-    float targetFovScale = 0.75f;  // 0.65 = vanilla slider 65, 1.00 = 100, etc.
-    float fovStep = 0.05f;
-    float minFovScale = 0.25f;
-    float maxFovScale = 1.60f;
-    int pollIntervalMs = 16;
+    // [CameraFOV] per-camera FOV in degrees (0.0 = vanilla default untouched; otherwise 30..120)
+    std::array<float, CAM_COUNT> cameraFovDeg = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
-    // [CameraFOV] per-camera overrides (0.0 = use vanilla / unchanged)
-    float fovBumper = 0.0f;
-    float fovBonnet = 0.0f;
-    float fovCockpit = 0.0f;
-    float fovDashboard = 0.0f;
-    float fovChaseNear = 0.0f;
-    float fovChaseFar = 0.0f;
-
-    // [Pointer] optional pre-configured pointer chains (module RVA + deref offsets)
-    uint64_t pointerBaseRva = 0;
-    std::vector<int64_t> pointerOffsets;
-    uint64_t activeCamBaseRva = 0;
-    std::vector<int64_t> activeCamOffsets;
-
-    // [Scanner] built-in runtime discovery tools
-    bool scannerEnabled = true;
-    std::vector<float> scannerSequence = {0.65f, 0.55f, 0.75f, 0.85f};
-    float scannerTolerance = 0.0005f;
-
-    // [Hotkeys] Win32 Virtual-Key codes
+    // [Hotkeys] Win32 Virtual-Key codes (optional quick live tweaks)
     int keyToggleMod = 0x75;      // F6
-    int keyDecreaseFov = 0x76;    // F7
-    int keyIncreaseFov = 0x77;    // F8
+    int keyDecreaseFov = 0x76;    // F7 (-5 deg on active camera)
+    int keyIncreaseFov = 0x77;    // F8 (+5 deg on active camera)
     int keyReloadConfig = 0x78;   // F9
-    int keyFovScanStep = 0x79;    // F10 (Shift+F10 resets)
-    int keyCamScanStep = 0x7A;    // F11 (Shift+F11 resets)
-    int keyUiProbe = 0x7B;        // F12 (Options -> Gameplay memory probe)
 };
 
 ModSettings& GetSettings();
@@ -55,6 +62,7 @@ std::wstring GetIniFilePath();
 
 bool LoadSettingsFromIni();
 bool WriteDefaultIniIfMissing();
-bool SaveFovScaleToIni(float scale);
+bool SaveCameraFovToIni(int slot, float deg);
+bool SaveAllCameraFovsToIni();
 
 } // namespace glmod

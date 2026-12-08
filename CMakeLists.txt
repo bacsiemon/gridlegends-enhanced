@@ -39,7 +39,9 @@ set(GL_MOD_SOURCES
 
     # Camera & FOV
     dll/camera/fov_controller.cpp
-    dll/camera/fov_scanner.cpp
+
+    # Native menus
+    dll/menus/gameplay_fov_menu.cpp
 )
 
 add_library(d3d12 SHARED ${GL_MOD_SOURCES})

@@ -1,18 +1,23 @@
 # GRID Legends Enhanced
 
-A drop-in 64-bit runtime enhancement mod (`d3d12.dll`) for the PC version of **GRID Legends**. All features run in memory without modifying `GridLegends.exe`.
+A drop-in 64-bit runtime enhancement mod (`d3d12.dll`) for the PC version of **GRID Legends**. All features run in memory without modifying `GridLegends.exe` or game asset archives.
 
-## Planned & Current Features
-- **Per-Camera Field of View (`Field of View (Camera Options)`)**: Independent FOV settings for each camera view (Bumper, Bonnet, Cockpit, Dashboard, Chase Near, Chase Far) with persistent `.ini` settings (`gridlegends_enhanced.ini`) and live hotkeys (`F6` toggle, `F7`/`F8` adjust, `F9` reload config).
-- **Built-In Runtime Discovery Probes**:
-  - `F10` (`Shift+F10` reset): Isolate the live FOV float address and static pointer candidates (`65` → `55` → `75` → `85`).
-  - `F11` (`Shift+F11` reset): Isolate the live Active Camera ID and nearby camera struct FOV floats.
-  - `F12`: Probe `Options → Gameplay` UI strings and runtime objects in memory.
+## Features
+- **Native `Options → Gameplay → Field of View (Camera Options)` Sub-Menu**: Replaces the vanilla Driver Head-only FOV slider (`55–95`) with a native clickable **`Field of View (Camera Options)`** sub-menu inside **Options → Gameplay**, providing an independent **`30–120` (step `5`)** slider for every driving camera:
+  - **Bumper**
+  - **Bonnet**
+  - **Dash**
+  - **Pillar**
+  - **Cockpit**
+  - **Near Chase**
+  - **Far Chase**
+- **Full Native Menu Integration**: Supports Apply, Back (`Esc`/`B` or `< Back (Gameplay)`), Restore Defaults (restores exact vanilla per-camera FOVs live), controller/keyboard/mouse navigation, and automatic persistence to `gridlegends_enhanced.ini`.
+- **Optional Live Hotkeys**: `F6` toggle mod on/off, `F7`/`F8` adjust active camera FOV (`-5°`/`+5°`), `F9` reload `gridlegends_enhanced.ini`.
 
 ## Installation
 1. Ensure `GridLegends.exe` is unmodified.
 2. Copy `d3d12.dll` from `releases/` into your GRID Legends folder (next to `GridLegends.exe`).
-3. Launch the game normally. `gridlegends_enhanced.ini` and `gridlegends_enhanced.log` are generated automatically in the game folder on first launch.
+3. Launch the game normally and open **Options → Gameplay → Field of View (Camera Options)**.
 
 To uninstall, delete `d3d12.dll` (and optionally `gridlegends_enhanced.ini` / `gridlegends_enhanced.log`) from your GRID Legends folder.
 

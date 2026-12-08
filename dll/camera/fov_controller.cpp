@@ -1,20 +1,35 @@
 #include "camera/fov_controller.h"
-#include "camera/fov_scanner.h"
 #include "config/settings.h"
 #include "core/logger.h"
+#include "menus/gameplay_fov_menu.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 
 namespace glmod {
 namespace {
 
+constexpr uintptr_t kRvaGameplayGlobal = 0x24051B0;
+constexpr uintptr_t kRvaNeCameraVTable = 0x182EF58;
+constexpr uintptr_t kOffActiveCamera   = 0x0E0;
+constexpr uintptr_t kOffCamTypeStr     = 0x010;
+constexpr uintptr_t kOffCamFovDeg      = 0x050;
+constexpr uintptr_t kOffCamNameStr     = 0x098;
+constexpr uintptr_t kOffCamFrustW      = 0x0F4;
+constexpr uintptr_t kOffCamFrustH      = 0x0F8;
+
 std::atomic<bool> g_stopFlag{false};
 std::thread g_workerThread;
 HMODULE g_selfModule = nullptr;
+
+std::mutex g_camCacheMutex;
+std::unordered_map<uintptr_t, float> g_vanillaFovByCam;
+std::atomic<int> g_lastActiveSlot{-1};
 
 bool SafeReadPtr(uintptr_t addr, uintptr_t* outPtr) {
     __try {
@@ -34,20 +49,29 @@ bool SafeReadFloat(uintptr_t addr, float* outVal) {
     }
 }
 
-bool SafeReadI32(uintptr_t addr, int32_t* outVal) {
+bool SafeWriteFloat(uintptr_t addr, float val) {
     __try {
-        *outVal = *reinterpret_cast<const int32_t*>(addr);
+        *reinterpret_cast<float*>(addr) = val;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 
-bool SafeWriteFloat(uintptr_t addr, float val) {
+bool SafeReadCStr(uintptr_t addr, char* dst, size_t maxLen) {
+    if (addr < 0x10000 || maxLen == 0) return false;
     __try {
-        *reinterpret_cast<float*>(addr) = val;
+        const char* src = reinterpret_cast<const char*>(addr);
+        size_t i = 0;
+        for (; i + 1 < maxLen; ++i) {
+            char c = src[i];
+            dst[i] = c;
+            if (c == '\0') return true;
+        }
+        dst[maxLen - 1] = '\0';
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        dst[0] = '\0';
         return false;
     }
 }
@@ -58,10 +82,6 @@ void FeedbackBeep(DWORD freqHz, DWORD durMs) {
     }
 }
 
-bool IsShiftDown() {
-    return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-}
-
 bool WasKeyPressedEdge(int vk, bool& prevState) {
     if (vk <= 0) return false;
     bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
@@ -70,35 +90,109 @@ bool WasKeyPressedEdge(int vk, bool& prevState) {
     return pressed;
 }
 
-uintptr_t ResolvePointerChain(uintptr_t exeBase, uint64_t baseRva, const std::vector<int64_t>& offsets) {
-    if (baseRva == 0 || exeBase == 0) {
-        return 0;
-    }
-    uintptr_t cur = exeBase + static_cast<uintptr_t>(baseRva);
-    if (offsets.empty()) {
-        return cur;
-    }
-    for (size_t i = 0; i < offsets.size(); ++i) {
-        uintptr_t next = 0;
-        if (!SafeReadPtr(cur, &next) || next < 0x10000) {
-            return 0;
-        }
-        cur = static_cast<uintptr_t>(static_cast<int64_t>(next) + offsets[i]);
-    }
-    return cur;
+bool StartsWith(const char* s, const char* prefix) {
+    return std::strncmp(s, prefix, std::strlen(prefix)) == 0;
 }
 
-void GetSelfBounds(HMODULE mod, uintptr_t* outBase, size_t* outSize) {
-    *outBase = 0;
-    *outSize = 0;
-    if (!mod) return;
-    auto base = reinterpret_cast<uintptr_t>(mod);
-    auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
-    auto nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
-    if (nt->Signature != IMAGE_NT_SIGNATURE) return;
-    *outBase = base;
-    *outSize = nt->OptionalHeader.SizeOfImage;
+int ClassifyPlayerCameraName(const char* name) {
+    // Only touch player driving cameras: "car_0!general$Cam..."
+    const char* marker = std::strstr(name, "car_0!general$");
+    if (!marker) return -1;
+    const char* cam = marker + std::strlen("car_0!general$");
+
+    // Ignore replay / frontend / transition cameras
+    if (StartsWith(cam, "CamRep") || StartsWith(cam, "FETrans")) return -1;
+
+    if (StartsWith(cam, "CamBumper")) return CAM_BUMPER;
+    if (StartsWith(cam, "CamBonnet")) return CAM_BONNET;
+    if (StartsWith(cam, "CamDash")) return CAM_DASH;
+    if (StartsWith(cam, "CamPillar")) return CAM_PILLAR;
+    if (StartsWith(cam, "CamInterior") || StartsWith(cam, "CamCockpit")) return CAM_COCKPIT;
+    if (std::strcmp(cam, "CamChaseFar") == 0) return CAM_CHASE_FAR;
+    if (StartsWith(cam, "CamChase")) return CAM_CHASE_NEAR;
+    return -1;
+}
+
+void ApplyActiveCameraFov(uintptr_t exeBase, uintptr_t& lastCamPtr, int& lastSlot, float& lastWrittenDeg) {
+    uintptr_t globalObj = 0;
+    if (!SafeReadPtr(exeBase + kRvaGameplayGlobal, &globalObj) || globalObj < 0x10000) {
+        return;
+    }
+
+    uintptr_t activeCam = 0;
+    if (!SafeReadPtr(globalObj + kOffActiveCamera, &activeCam) || activeCam < 0x10000) {
+        return;
+    }
+
+    uintptr_t vtable = 0;
+    if (!SafeReadPtr(activeCam, &vtable) || vtable != exeBase + kRvaNeCameraVTable) {
+        return;
+    }
+
+    uintptr_t namePtr = 0;
+    if (!SafeReadPtr(activeCam + kOffCamNameStr, &namePtr) || namePtr < 0x10000) {
+        return;
+    }
+
+    char camName[128]{};
+    if (!SafeReadCStr(namePtr, camName, sizeof(camName))) {
+        return;
+    }
+
+    int slot = ClassifyPlayerCameraName(camName);
+    if (slot < 0) {
+        g_lastActiveSlot.store(-1, std::memory_order_relaxed);
+        return;
+    }
+    g_lastActiveSlot.store(slot, std::memory_order_relaxed);
+
+    float curFov = 0.0f;
+    if (!SafeReadFloat(activeCam + kOffCamFovDeg, &curFov) || curFov < 5.0f || curFov > 175.0f) {
+        return;
+    }
+
+    float vanillaFov = curFov;
+    {
+        std::lock_guard<std::mutex> lock(g_camCacheMutex);
+        auto it = g_vanillaFovByCam.find(activeCam);
+        if (it == g_vanillaFovByCam.end()) {
+            // Keep cache bounded across race reloads
+            if (g_vanillaFovByCam.size() > 256) {
+                g_vanillaFovByCam.clear();
+            }
+            g_vanillaFovByCam[activeCam] = curFov;
+            vanillaFov = curFov;
+        } else {
+            vanillaFov = it->second;
+        }
+    }
+
+    const auto& cfg = GetSettings();
+    float desiredFov = (cfg.enabled && cfg.cameraFovDeg[slot] > 0.0f) ? cfg.cameraFovDeg[slot] : vanillaFov;
+
+    if (activeCam != lastCamPtr || slot != lastSlot) {
+        float frustW = 0.0f, frustH = 0.0f;
+        SafeReadFloat(activeCam + kOffCamFrustW, &frustW);
+        SafeReadFloat(activeCam + kOffCamFrustH, &frustH);
+        LogInfo("[Camera] Active: \"%s\" (slot=%s) curFov=%.1f vanilla=%.1f desired=%.1f frust=(%.4f, %.4f)",
+                camName, kCameraSlots[slot].iniKey, curFov, vanillaFov, desiredFov, frustW, frustH);
+        lastCamPtr = activeCam;
+        lastSlot = slot;
+        lastWrittenDeg = -1.0f;
+    }
+
+    if (std::fabs(curFov - desiredFov) > 0.05f) {
+        SafeWriteFloat(activeCam + kOffCamFovDeg, desiredFov);
+        if (std::fabs(lastWrittenDeg - desiredFov) > 0.05f) {
+            lastWrittenDeg = desiredFov;
+            if (cfg.logVerbose) {
+                LogInfo("[Camera] Applied %s FOV -> %.1f deg (cam=0x%llX)",
+                        kCameraSlots[slot].iniKey,
+                        desiredFov,
+                        static_cast<unsigned long long>(activeCam));
+            }
+        }
+    }
 }
 
 void WorkerLoop() {
@@ -106,29 +200,23 @@ void WorkerLoop() {
     LogInfo("=== gridlegends-enhanced worker started ===");
 
     uintptr_t exeBase = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    uintptr_t selfBase = 0;
-    size_t selfSize = 0;
-    GetSelfBounds(g_selfModule, &selfBase, &selfSize);
-    LogInfo("GridLegends.exe base=0x%llX | d3d12 proxy base=0x%llX (size=0x%zX)",
-            static_cast<unsigned long long>(exeBase),
-            static_cast<unsigned long long>(selfBase),
-            selfSize);
+    LogInfo("GridLegends.exe base=0x%llX", static_cast<unsigned long long>(exeBase));
 
     LoadSettingsFromIni();
-    LogInfo("Hotkeys: F6=Toggle | F7/F8=FOV -/+ | F9=Reload INI | F10=FovScan (Shift=Reset) | F11=CamScan (Shift=Reset) | F12=OptionsUI Probe");
 
-    FovScanner scanner;
-    uintptr_t discoveredFovAddr = 0;
-    uintptr_t discoveredCamAddr = 0;
-    int32_t lastLoggedCamId = -999;
+    // Install Denuvo-safe .srdata hooks for Options -> Gameplay -> Field of View (Camera Options)
+    InstallGameplayFovMenuHooks(exeBase);
+
+    LogInfo("Hotkeys: F6=Toggle Mod | F7/F8=Active Camera FOV -5/+5 | F9=Reload INI");
+
+    uintptr_t lastCamPtr = 0;
+    int lastSlot = -1;
+    float lastWrittenDeg = -1.0f;
 
     bool prevToggle = false;
     bool prevDec = false;
     bool prevInc = false;
     bool prevReload = false;
-    bool prevFovScan = false;
-    bool prevCamScan = false;
-    bool prevUiProbe = false;
 
     while (!g_stopFlag.load(std::memory_order_relaxed)) {
         auto& cfg = GetSettings();
@@ -136,115 +224,37 @@ void WorkerLoop() {
         if (WasKeyPressedEdge(cfg.keyReloadConfig, prevReload)) {
             LogInfo("[Hotkey] Reloading INI...");
             LoadSettingsFromIni();
-            FeedbackBeep(660, 70);
+            lastWrittenDeg = -1.0f;
+            FeedbackBeep(660, 60);
         }
 
         if (WasKeyPressedEdge(cfg.keyToggleMod, prevToggle)) {
-            cfg.fovOverrideEnabled = !cfg.fovOverrideEnabled;
-            LogInfo("[Hotkey] FOV override %s (target=%.3f)",
-                    cfg.fovOverrideEnabled ? "ENABLED" : "DISABLED",
-                    cfg.targetFovScale);
-            FeedbackBeep(cfg.fovOverrideEnabled ? 990 : 440, 70);
+            cfg.enabled = !cfg.enabled;
+            LogInfo("[Hotkey] Mod %s", cfg.enabled ? "ENABLED" : "DISABLED");
+            lastWrittenDeg = -1.0f;
+            FeedbackBeep(cfg.enabled ? 990 : 440, 60);
         }
 
-        if (WasKeyPressedEdge(cfg.keyFovScanStep, prevFovScan)) {
-            if (IsShiftDown()) {
-                scanner.ResetFovScan();
-                discoveredFovAddr = 0;
-                FeedbackBeep(330, 110);
-            } else {
-                uintptr_t found = scanner.RunNextFovStep(selfBase, selfSize);
-                if (found != 0) {
-                    discoveredFovAddr = found;
-                    float currentVal = 0.0f;
-                    if (SafeReadFloat(discoveredFovAddr, &currentVal)) {
-                        cfg.targetFovScale = std::clamp(currentVal, cfg.minFovScale, cfg.maxFovScale);
-                    }
-                    LogInfo("[FOV] Bound live scanner address 0x%llX (current=%.3f). Use F7/F8 to test FOV!",
-                            static_cast<unsigned long long>(discoveredFovAddr),
-                            cfg.targetFovScale);
-                    FeedbackBeep(880, 70);
-                    FeedbackBeep(1320, 100);
-                } else if (scanner.GetFovCandidateCount() == 0) {
-                    FeedbackBeep(260, 140);
-                } else {
-                    FeedbackBeep(880, 70);
-                }
-            }
+        int curSlot = g_lastActiveSlot.load(std::memory_order_relaxed);
+        bool decPressed = WasKeyPressedEdge(cfg.keyDecreaseFov, prevDec);
+        bool incPressed = WasKeyPressedEdge(cfg.keyIncreaseFov, prevInc);
+        if ((decPressed || incPressed) && curSlot >= 0 && curSlot < CAM_COUNT) {
+            float baseDeg = (cfg.cameraFovDeg[curSlot] > 0.0f)
+                                ? cfg.cameraFovDeg[curSlot]
+                                : kCameraSlots[curSlot].sliderDefaultDeg;
+            float nextDeg = std::clamp(
+                baseDeg + (incPressed ? kFovStepDeg : -kFovStepDeg),
+                kFovMinDeg,
+                kFovMaxDeg
+            );
+            cfg.cameraFovDeg[curSlot] = nextDeg;
+            cfg.enabled = true;
+            SaveCameraFovToIni(curSlot, nextDeg);
+            LogInfo("[Hotkey] %s FOV -> %.0f deg", kCameraSlots[curSlot].iniKey, nextDeg);
+            FeedbackBeep(1040, 40);
         }
 
-        if (WasKeyPressedEdge(cfg.keyCamScanStep, prevCamScan)) {
-            if (IsShiftDown()) {
-                scanner.ResetCamScan();
-                discoveredCamAddr = 0;
-                lastLoggedCamId = -999;
-                FeedbackBeep(330, 110);
-            } else {
-                uintptr_t found = scanner.RunNextCamStep(selfBase, selfSize);
-                if (found != 0) {
-                    discoveredCamAddr = found;
-                    FeedbackBeep(880, 70);
-                    FeedbackBeep(1320, 100);
-                } else if (scanner.GetCamCandidateCount() == 0) {
-                    FeedbackBeep(260, 140);
-                } else {
-                    FeedbackBeep(780, 70);
-                }
-            }
-        }
-
-        if (WasKeyPressedEdge(cfg.keyUiProbe, prevUiProbe)) {
-            FeedbackBeep(660, 60);
-            scanner.RunOptionsUiProbe(selfBase, selfSize);
-            FeedbackBeep(1100, 90);
-        }
-
-        uintptr_t activeFovAddr = ResolvePointerChain(exeBase, cfg.pointerBaseRva, cfg.pointerOffsets);
-        if (activeFovAddr == 0) {
-            activeFovAddr = discoveredFovAddr;
-        }
-
-        uintptr_t activeCamAddr = ResolvePointerChain(exeBase, cfg.activeCamBaseRva, cfg.activeCamOffsets);
-        if (activeCamAddr == 0) {
-            activeCamAddr = discoveredCamAddr;
-        }
-        if (activeCamAddr != 0) {
-            int32_t camId = -1;
-            if (SafeReadI32(activeCamAddr, &camId) && camId != lastLoggedCamId) {
-                lastLoggedCamId = camId;
-                LogInfo("[Camera] Active Camera ID changed -> %d (addr=0x%llX)",
-                        camId, static_cast<unsigned long long>(activeCamAddr));
-            }
-        }
-
-        bool adjusted = false;
-        if (WasKeyPressedEdge(cfg.keyDecreaseFov, prevDec)) {
-            cfg.targetFovScale = std::clamp(cfg.targetFovScale - cfg.fovStep, cfg.minFovScale, cfg.maxFovScale);
-            if (activeFovAddr != 0) cfg.fovOverrideEnabled = true;
-            adjusted = true;
-        }
-        if (WasKeyPressedEdge(cfg.keyIncreaseFov, prevInc)) {
-            cfg.targetFovScale = std::clamp(cfg.targetFovScale + cfg.fovStep, cfg.minFovScale, cfg.maxFovScale);
-            if (activeFovAddr != 0) cfg.fovOverrideEnabled = true;
-            adjusted = true;
-        }
-        if (adjusted) {
-            LogInfo("[Hotkey] TargetFovScale=%.3f (override=%d, addr=0x%llX)",
-                    cfg.targetFovScale,
-                    cfg.fovOverrideEnabled ? 1 : 0,
-                    static_cast<unsigned long long>(activeFovAddr));
-            SaveFovScaleToIni(cfg.targetFovScale);
-            FeedbackBeep(1040, 45);
-        }
-
-        if (cfg.enabled && cfg.fovOverrideEnabled && activeFovAddr != 0) {
-            float curVal = 0.0f;
-            if (SafeReadFloat(activeFovAddr, &curVal)) {
-                if (std::fabs(curVal - cfg.targetFovScale) > 1e-4f) {
-                    SafeWriteFloat(activeFovAddr, cfg.targetFovScale);
-                }
-            }
-        }
+        ApplyActiveCameraFov(exeBase, lastCamPtr, lastSlot, lastWrittenDeg);
 
         Sleep(static_cast<DWORD>(cfg.pollIntervalMs));
     }
@@ -254,6 +264,22 @@ void WorkerLoop() {
 }
 
 } // namespace
+
+void NotifyCameraFovChanged(int slot, float newDeg) {
+    if (slot < 0 || slot >= CAM_COUNT) return;
+    auto& cfg = GetSettings();
+    cfg.cameraFovDeg[slot] = (newDeg <= 0.0f) ? 0.0f : std::clamp(newDeg, kFovMinDeg, kFovMaxDeg);
+    SaveCameraFovToIni(slot, cfg.cameraFovDeg[slot]);
+}
+
+void RestoreAllCamerasToVanilla() {
+    auto& cfg = GetSettings();
+    for (int i = 0; i < CAM_COUNT; ++i) {
+        cfg.cameraFovDeg[i] = 0.0f;
+    }
+    SaveAllCameraFovsToIni();
+    LogInfo("[Camera] Restored all 7 camera FOV overrides to vanilla defaults.");
+}
 
 void StartModWorker(HMODULE selfModule) {
     static std::once_flag s_startOnce;

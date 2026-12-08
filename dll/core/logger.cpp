@@ -6,6 +6,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <mutex>
+#include <share.h>
 
 namespace glmod {
 namespace {
@@ -43,7 +44,7 @@ void InitLogger(const std::wstring& logFilePath) {
         std::fclose(g_logFile);
         g_logFile = nullptr;
     }
-    _wfopen_s(&g_logFile, logFilePath.c_str(), L"wt");
+    g_logFile = _wfsopen(logFilePath.c_str(), L"wt", _SH_DENYNO);
 }
 
 void ShutdownLogger() {
