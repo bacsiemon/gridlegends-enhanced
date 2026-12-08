@@ -16,30 +16,33 @@
 
 ---
 
-## Camera System (`NeCamera`)
+## Camera System (`NeCamera` & Behaviour Components)
 - **Gameplay Global Singleton Pointer:** `[exe + 0x24051B0]`
 - **Active `NeCamera*`:** `[[exe + 0x24051B0] + 0xE0]`
 - **`NeCamera` VTable:** `exe + 0x182EF58`
 - **`NeCamera` Struct Fields:**
   - `+0x10`: `const char* typeName` (`"Camera"`)
-  - `+0x50`: `float fovDeg` — horizontal FOV in degrees (read dynamically to update frustum)
-  - `+0x54`: `float nearClip` (`0.2f`)
-  - `+0x58`: `float farClip` (`15000.0f`)
+  - `+0x50`: `float baseFovDeg` — initial/unused base FOV in degrees (drives `+0xF4`/`+0xF8`, NOT the final rendered frustum!)
   - `+0x98`: `const char* camName` (e.g., `"car_0!general$CamChaseFar"`)
-  - `+0xF4`: `float frustumWidth` (`2 * tan(fovDeg / 2)`)
-  - `+0xF8`: `float frustumHeight` (`frustumWidth / aspect`)
+  - `+0xF4` / `+0xF8`: base `CameraState` frustum (`+0x60` sub-struct)
+  - `+0x194` / `+0x198`: **final rendered `CameraState` frustum** (`+0x100` sub-struct, `2 * tan(fovRad / 2)`)
+  - `+0x1E0`: `CameraBehaviourComponent*` (`MountedBehaviourComponent` `0x18482D0`, `HeadBehaviourComponent` `0x18481D0`, or `ChaseBehaviourComponent` `0x18480D0`)
+- **Live Rendered FOV Pointer Path (Works for ALL 7 Driving Cameras):**
+  - `beh = [activeCam + 0x1E0]`
+  - `behParams = [beh + 0x20]`
+  - **`*(float*)(behParams + 0x1C)`** = **live horizontal FOV in radians** (`1.39626 rad = 80.0°` for Bumper/Bonnet/Dash/Pillar/NearChase/FarChase; `1.62316 rad = 93.0°` for Cockpit). Recomputes `activeCam + 0x194/+0x198` (`2 * tan(fovRad / 2)`) dynamically!
 
 ### Driving Camera Options (7 Views)
 Localization table in `.srdata` at `exe + 0x1A17098..0x1A170C8`:
-| Slot | Localization Key | `car_0!general$` Name(s) | Vanilla FOV (`+0x50`) |
-|---|---|---|---|
-| `0` | `lng_bumper_camera` | `CamBumper` (`_left`, `_right`, `_reverse`) | `79.0°` |
-| `1` | `lng_bonnet_camera` | `CamBonnet` (`_left`, `_right`, `_reverse`) | `88.0°` |
-| `2` | `lng_dash_camera` | `CamDash` (`_left`, `_right`, `_reverse`) | `82.0°` |
-| `3` | `lng_pillar_camera` | `CamPillar` | `82.0°` |
-| `4` | `lng_cockpit_camera` | `CamInterior` / `CamCockpit` | `77.0°` |
-| `5` | `lng_nearchase_camera` | `CamChase` | `70.0°` |
-| `6` | `lng_farchase_camera` | `CamChaseFar` | `70.0°` |
+| Slot | Localization Key | `car_0!general$` Name(s) | Behaviour Class | Vanilla `behParams+0x1C` |
+|---|---|---|---|---|
+| `0` | `lng_bumper_camera` | `CamBumper` (`_left`, `_right`, `_reverse`) | `MountedBehaviourComponent` | `1.39626 rad` (`80°`) |
+| `1` | `lng_bonnet_camera` | `CamBonnet` (`_left`, `_right`, `_reverse`) | `MountedBehaviourComponent` | `1.39626 rad` (`80°`) |
+| `2` | `lng_dash_camera` | `CamDash` (`_left`, `_right`, `_reverse`) | `HeadBehaviourComponent` | `1.39626 rad` (`80°`) |
+| `3` | `lng_pillar_camera` | `CamPillar` | `HeadBehaviourComponent` | `1.39626 rad` (`80°`) |
+| `4` | `lng_cockpit_camera` | `CamInterior` / `CamCockpit` | `HeadBehaviourComponent` | `1.62316 rad` (`93°` w/ slider) |
+| `5` | `lng_nearchase_camera` | `CamChase` | `ChaseBehaviourComponent` | `1.39626 rad` (`80°`) |
+| `6` | `lng_farchase_camera` | `CamChaseFar` | `ChaseBehaviourComponent` | `1.39626 rad` (`80°`) |
 
 ---
 

@@ -155,10 +155,10 @@ bool LoadSettingsFromIni() {
                     parsed.cameraFovDeg[i] = SanitizeFovDeg(ParseFloat(val, 0.0f));
                 }
             }
-            // Support legacy keys if present
-            if (key == "Dashboard") parsed.cameraFovDeg[CAM_DASH] = SanitizeFovDeg(ParseFloat(val, 0.0f));
-            else if (key == "ChaseNear") parsed.cameraFovDeg[CAM_CHASE_NEAR] = SanitizeFovDeg(ParseFloat(val, 0.0f));
-            else if (key == "ChaseFar") parsed.cameraFovDeg[CAM_CHASE_FAR] = SanitizeFovDeg(ParseFloat(val, 0.0f));
+            // Support legacy keys only if modern key wasn't already loaded
+            if (key == "Dashboard" && parsed.cameraFovDeg[CAM_DASH] == 0.0f) parsed.cameraFovDeg[CAM_DASH] = SanitizeFovDeg(ParseFloat(val, 0.0f));
+            else if (key == "ChaseNear" && parsed.cameraFovDeg[CAM_CHASE_NEAR] == 0.0f) parsed.cameraFovDeg[CAM_CHASE_NEAR] = SanitizeFovDeg(ParseFloat(val, 0.0f));
+            else if (key == "ChaseFar" && parsed.cameraFovDeg[CAM_CHASE_FAR] == 0.0f) parsed.cameraFovDeg[CAM_CHASE_FAR] = SanitizeFovDeg(ParseFloat(val, 0.0f));
         } else if (section == "Hotkeys") {
             if (key == "ToggleMod") parsed.keyToggleMod = ParseInt(val, parsed.keyToggleMod);
             else if (key == "DecreaseFov") parsed.keyDecreaseFov = ParseInt(val, parsed.keyDecreaseFov);

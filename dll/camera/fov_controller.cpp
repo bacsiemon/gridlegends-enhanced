@@ -14,14 +14,18 @@
 namespace glmod {
 namespace {
 
-constexpr uintptr_t kRvaGameplayGlobal = 0x24051B0;
-constexpr uintptr_t kRvaNeCameraVTable = 0x182EF58;
-constexpr uintptr_t kOffActiveCamera   = 0x0E0;
-constexpr uintptr_t kOffCamTypeStr     = 0x010;
-constexpr uintptr_t kOffCamFovDeg      = 0x050;
-constexpr uintptr_t kOffCamNameStr     = 0x098;
-constexpr uintptr_t kOffCamFrustW      = 0x0F4;
-constexpr uintptr_t kOffCamFrustH      = 0x0F8;
+constexpr uintptr_t kRvaGameplayGlobal  = 0x24051B0;
+constexpr uintptr_t kRvaNeCameraVTable  = 0x182EF58;
+constexpr uintptr_t kOffActiveCamera    = 0x0E0;
+constexpr uintptr_t kOffCamNameStr      = 0x098;
+constexpr uintptr_t kOffCamOutFrustW    = 0x194;
+constexpr uintptr_t kOffCamOutFrustH    = 0x198;
+constexpr uintptr_t kOffCamBehaviour    = 0x1E0;
+constexpr uintptr_t kOffBehaviourParams = 0x020;
+constexpr uintptr_t kOffBehParamsFovRad = 0x01C;
+
+constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
 
 std::atomic<bool> g_stopFlag{false};
 std::thread g_workerThread;
@@ -146,50 +150,70 @@ void ApplyActiveCameraFov(uintptr_t exeBase, uintptr_t& lastCamPtr, int& lastSlo
     }
     g_lastActiveSlot.store(slot, std::memory_order_relaxed);
 
-    float curFov = 0.0f;
-    if (!SafeReadFloat(activeCam + kOffCamFovDeg, &curFov) || curFov < 5.0f || curFov > 175.0f) {
+    uintptr_t behaviour = 0;
+    if (!SafeReadPtr(activeCam + kOffCamBehaviour, &behaviour) || behaviour < 0x10000) {
         return;
     }
 
-    float vanillaFov = curFov;
+    uintptr_t behParams = 0;
+    if (!SafeReadPtr(behaviour + kOffBehaviourParams, &behParams) || behParams < 0x10000) {
+        return;
+    }
+
+    float curFovRad = 0.0f;
+    if (!SafeReadFloat(behParams + kOffBehParamsFovRad, &curFovRad) || curFovRad < 0.15f || curFovRad > 3.05f) {
+        return;
+    }
+
+    float vanillaFovRad = curFovRad;
     {
         std::lock_guard<std::mutex> lock(g_camCacheMutex);
-        auto it = g_vanillaFovByCam.find(activeCam);
+        auto it = g_vanillaFovByCam.find(behParams);
         if (it == g_vanillaFovByCam.end()) {
             // Keep cache bounded across race reloads
             if (g_vanillaFovByCam.size() > 256) {
                 g_vanillaFovByCam.clear();
             }
-            g_vanillaFovByCam[activeCam] = curFov;
-            vanillaFov = curFov;
+            g_vanillaFovByCam[behParams] = curFovRad;
+            vanillaFovRad = curFovRad;
         } else {
-            vanillaFov = it->second;
+            vanillaFovRad = it->second;
         }
     }
 
     const auto& cfg = GetSettings();
-    float desiredFov = (cfg.enabled && cfg.cameraFovDeg[slot] > 0.0f) ? cfg.cameraFovDeg[slot] : vanillaFov;
+    float desiredFovRad = (cfg.enabled && cfg.cameraFovDeg[slot] > 0.0f)
+                              ? (cfg.cameraFovDeg[slot] * kDegToRad)
+                              : vanillaFovRad;
+    float desiredFovDeg = desiredFovRad * kRadToDeg;
 
     if (activeCam != lastCamPtr || slot != lastSlot) {
         float frustW = 0.0f, frustH = 0.0f;
-        SafeReadFloat(activeCam + kOffCamFrustW, &frustW);
-        SafeReadFloat(activeCam + kOffCamFrustH, &frustH);
-        LogInfo("[Camera] Active: \"%s\" (slot=%s) curFov=%.1f vanilla=%.1f desired=%.1f frust=(%.4f, %.4f)",
-                camName, kCameraSlots[slot].iniKey, curFov, vanillaFov, desiredFov, frustW, frustH);
+        SafeReadFloat(activeCam + kOffCamOutFrustW, &frustW);
+        SafeReadFloat(activeCam + kOffCamOutFrustH, &frustH);
+        LogInfo("[Camera] Active: \"%s\" (slot=%s) curFov=%.1f vanilla=%.1f desired=%.1f outFrust=(%.4f, %.4f)",
+                camName,
+                kCameraSlots[slot].iniKey,
+                curFovRad * kRadToDeg,
+                vanillaFovRad * kRadToDeg,
+                desiredFovDeg,
+                frustW,
+                frustH);
         lastCamPtr = activeCam;
         lastSlot = slot;
         lastWrittenDeg = -1.0f;
     }
 
-    if (std::fabs(curFov - desiredFov) > 0.05f) {
-        SafeWriteFloat(activeCam + kOffCamFovDeg, desiredFov);
-        if (std::fabs(lastWrittenDeg - desiredFov) > 0.05f) {
-            lastWrittenDeg = desiredFov;
+    if (std::fabs(curFovRad - desiredFovRad) > 0.0005f) {
+        SafeWriteFloat(behParams + kOffBehParamsFovRad, desiredFovRad);
+        if (std::fabs(lastWrittenDeg - desiredFovDeg) > 0.05f) {
+            lastWrittenDeg = desiredFovDeg;
             if (cfg.logVerbose) {
-                LogInfo("[Camera] Applied %s FOV -> %.1f deg (cam=0x%llX)",
+                LogInfo("[Camera] Applied %s FOV -> %.1f deg (%.5f rad @ behParams=0x%llX)",
                         kCameraSlots[slot].iniKey,
-                        desiredFov,
-                        static_cast<unsigned long long>(activeCam));
+                        desiredFovDeg,
+                        desiredFovRad,
+                        static_cast<unsigned long long>(behParams));
             }
         }
     }

@@ -214,6 +214,10 @@ void Hook_OnCameraSliderChanged(void* capture, const float* newValPtr) {
     if (deg < kFovMinDeg) deg = kFovMinDeg;
     if (deg > kFovMaxDeg) deg = kFovMaxDeg;
 
+    if (std::fabs(GetSettings().cameraFovDeg[slot] - deg) < 0.25f) {
+        return;
+    }
+
     LogInfo("[Menu] Camera FOV slider changed: %s -> %.0f deg", kCameraSlots[slot].iniKey, deg);
     NotifyCameraFovChanged(slot, deg);
 }

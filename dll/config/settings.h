@@ -26,13 +26,13 @@ struct CameraSlotInfo {
 };
 
 inline constexpr std::array<CameraSlotInfo, CAM_COUNT> kCameraSlots = {{
-    {"Bumper",    "lng_bumper_camera",    "Bumper",     79.0f, 80.0f},
-    {"Bonnet",    "lng_bonnet_camera",    "Bonnet",     88.0f, 90.0f},
-    {"Dash",      "lng_dash_camera",      "Dash",       82.0f, 80.0f},
-    {"Pillar",    "lng_pillar_camera",    "Pillar",     82.0f, 80.0f},
-    {"Cockpit",   "lng_cockpit_camera",   "Cockpit",    77.0f, 75.0f},
-    {"NearChase", "lng_nearchase_camera", "Near Chase", 70.0f, 70.0f},
-    {"FarChase",  "lng_farchase_camera",  "Far Chase",  70.0f, 70.0f},
+    {"Bumper",    "lng_bumper_camera",    "Bumper",     80.0f, 80.0f},
+    {"Bonnet",    "lng_bonnet_camera",    "Bonnet",     80.0f, 80.0f},
+    {"Dash",      "lng_dash_camera",      "Dash",       80.0f, 80.0f},
+    {"Pillar",    "lng_pillar_camera",    "Pillar",     80.0f, 80.0f},
+    {"Cockpit",   "lng_cockpit_camera",   "Cockpit",    80.0f, 80.0f},
+    {"NearChase", "lng_nearchase_camera", "Near Chase", 80.0f, 80.0f},
+    {"FarChase",  "lng_farchase_camera",  "Far Chase",  80.0f, 80.0f},
 }};
 
 inline constexpr float kFovMinDeg = 30.0f;
