@@ -17,12 +17,10 @@
    py build_dll.py --restore
    ```
 
-## Discovering Runtime FOV, Camera ID, and Options UI (Built-In Probes)
-1. Deploy `d3d12.dll` (`py build_dll.py --apply`) and launch GRID Legends into a Practice Session.
-2. **Options → Gameplay UI Probe (`F12`):** Open **Options → Gameplay** (where `Field of View (Driver Head Camera)` is visible) and press **`F12`**. Wait for the second beep; this logs string addresses and referencing heap/vtable pointers.
-3. **FOV Float Scanner (`F10`, `Shift+F10` resets):** In **Options → Gameplay**, set `Field of View (Driver Head Camera)` to **65** → apply → press **`F10`**, then **55** → **`F10`**, **75** → **`F10`**, **85** → **`F10`**. Once narrowed to 1 candidate (double rising beep), **`F7`/`F8`** immediately test live FOV changes.
-4. **Active Camera ID Scanner (`F11`, `Shift+F11` resets):** Back on track, cycle to a non-default camera (**Cam A**, e.g. Bonnet) → press **`F11`**, switch to **Cam B** (e.g. Cockpit) → **`F11`**, switch to **Cam C** (e.g. Chase Near) → **`F11`**, then cycle back to **Cam A** → **`F11`**.
-5. Inspect `D:\Games\Legit Games\GridLegends\gridlegends_enhanced.log` and record verified RVAs / pointer chains / UI object layouts in `docs/MEMORY_MAP.md`.
+## Runtime Architecture Notes
+- **Native UI Injection (`dll/menus/gameplay_fov_menu.cpp`):** Hooks writable `.srdata` `CmuiFunc` vtables (`InfoPanelFn`, `OnBack`, `OnApply`, `OnRestoreDefaults`) and sets their MSVC static init guards to `0x80000001`. Replaces the vanilla Driver Head FOV row in Tab 0 (`Options → Gameplay`) with a native **`Field of View`** sub-menu button and appends `< Back (Gameplay)` + 7 native per-camera sliders (`30–120`, step `5`).
+- **Live Camera FOV (`dll/camera/fov_controller.cpp`):** Resolves `[[[exe + 0x24051B0] + 0xE0] + 0x1E0] + 0x20` (`CarCameraBehaviour`) and updates its integer degree fields (`+0x24` min, `+0x28` max, `+0x2C` mid) for player driving cameras (`car_0!general$Cam*`, excluding `CamRep*`/`FETrans*`).
+- **Live-Readable Logs (`dll/core/logger.cpp`):** Opens `gridlegends_enhanced.log` via `_wfsopen(..., L"wt", _SH_DENYNO)` so logs can be read while `GridLegends.exe` is running.
 
 ## x64 Proxy & Denuvo Pitfalls
 - **Never link `d3d12.lib`**: Our output DLL *is* `d3d12.dll`. Load `System32\d3d12.dll` dynamically via `GetSystemDirectoryW` + `LoadLibraryW`.

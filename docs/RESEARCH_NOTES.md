@@ -15,5 +15,5 @@
 
 ## Denuvo Constraints & Safe Hooking Rules
 1. **Never patch `GridLegends.exe` on disk** and **never `VirtualProtect` / inline-patch executable code pages inside `GridLegends.exe`** at runtime; Denuvo integrity checks will terminate the process.
-2. **Data-memory reads/writes** (updating live float fields like the FOV scale via pointer chains) do not touch code pages and are safe when wrapped in SEH (`__try`/`__except`).
-3. **D3D12 COM vtable / wrapper hooks** (wrapping `ID3D12Device` / `ID3D12GraphicsCommandList` / `IDXGISwapChain` returned from `D3D12CreateDevice`) live entirely outside `GridLegends.exe` code pages and provide a clean fallback/upgrade path for projection-matrix FOV scaling or an in-game overlay if the slider float is clamped or insufficient.
+2. **Writable `.srdata` `CmuiFunc` vtables:** Engine UI callbacks (`InfoPanelFn`, `OnBack`, `OnApply`, `OnRestoreDefaults`) live in writable `.srdata` (`PAGE_READWRITE`) with MSVC thread-safe static init guards (`0x80000001`). Redirecting those vtables injects native `SmartScreen` widgets into **Options → Gameplay** with zero `.text` modification.
+3. **Heap data writes (SEH-protected):** Updating `CarCameraBehaviour` degree fields (`+0x24/+0x28/+0x2C`) on the active `NeCamera` heap object never touches code pages and lets the game's own update compute the frustum and dynamic speed-reactive FOV natively.

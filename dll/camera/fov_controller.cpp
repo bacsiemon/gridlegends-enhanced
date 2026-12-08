@@ -23,7 +23,6 @@ constexpr uintptr_t kOffCamOutFrustH    = 0x198;
 constexpr uintptr_t kOffCamBehaviour    = 0x1E0;
 constexpr uintptr_t kOffBehaviourObj    = 0x020;
 constexpr uintptr_t kOffBehFovRad       = 0x01C; // overwritten every frame from +0x24/+0x28/+0x2C
-constexpr uintptr_t kOffBehUseFovCurve  = 0x020; // uint8_t
 constexpr uintptr_t kOffBehFovMinDeg    = 0x024; // int32_t horizontal FOV min (deg)
 constexpr uintptr_t kOffBehFovMaxDeg    = 0x028; // int32_t horizontal FOV max (deg)
 constexpr uintptr_t kOffBehFovMidDeg    = 0x02C; // int32_t horizontal FOV mid/base (deg)
@@ -269,7 +268,7 @@ void WorkerLoop() {
 
     LoadSettingsFromIni();
 
-    // Install Denuvo-safe .srdata hooks for Options -> Gameplay -> Field of View (Camera Options)
+    // Install Denuvo-safe .srdata hooks for Options -> Gameplay -> Field of View
     InstallGameplayFovMenuHooks(exeBase);
 
     LogInfo("Hotkeys: F6=Toggle Mod | F7/F8=Active Camera FOV -5/+5 | F9=Reload INI");

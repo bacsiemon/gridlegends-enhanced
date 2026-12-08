@@ -23,6 +23,7 @@ trigger: always_on
 - `CMakeLists.txt` & `build_dll.py`: x64 MSVC + MASM + Ninja build, PE32+ export verifier, and deployment CLI.
 - `dll/core/`: `d3d12.dll` proxy (`d3d12_proxy.cpp`, `d3d12_thunks.asm`, `d3d12.def`) and thread-safe file logger (`logger.cpp`).
 - `dll/config/`: `.ini` configuration schema and persistence (`settings.h`, `settings_io.cpp`).
-- `dll/camera/`: FOV runtime controller (`fov_controller.cpp`) and in-process discovery scanner (`fov_scanner.cpp`).
+- `dll/camera/`: Per-camera FOV runtime controller (`fov_controller.h`, `fov_controller.cpp`).
+- `dll/menus/`: Native `Options → Gameplay → Field of View` sub-menu injector (`gameplay_fov_menu.h`, `gameplay_fov_menu.cpp`).
 - `tools/`: Shared baseline exe metadata and path utilities (`common.py`).
 - `docs/` & `.agents/`: Technical memory map, research notes, and AI rules/playbook.

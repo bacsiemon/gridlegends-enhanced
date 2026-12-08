@@ -48,7 +48,6 @@ constexpr uintptr_t kRvaSrOnRestoreGuard       = 0x01A763C8;
 constexpr uintptr_t kRvaSrInfoPanelVTable      = 0x01A763D0;
 constexpr uintptr_t kRvaSrInfoPanelGuard       = 0x01A763F0;
 constexpr uintptr_t kRvaSrVanillaFovVTable     = 0x01A76470;
-constexpr uintptr_t kRvaSrEmptyFormatterVTable = 0x01A18140;
 
 constexpr uint32_t kWidgetTypeButton = 1;
 constexpr uint32_t kWidgetTypeSlider = 3;
@@ -180,7 +179,7 @@ void SyncSlidersFromSettings() {
 void SetFovSubmenuOpen(bool open) {
     if (g_ui.inFovSubmenu == open) return;
     g_ui.inFovSubmenu = open;
-    LogInfo("[Menu] Field of View (Camera Options) sub-menu -> %s (gameplayRows=%zu, fovRows=%zu)",
+    LogInfo("[Menu] Field of View sub-menu -> %s (gameplayRows=%zu, fovRows=%zu)",
             open ? "OPEN" : "CLOSED",
             g_ui.gameplayRows.size(),
             g_ui.fovSubmenuRows.size());
@@ -258,8 +257,8 @@ void* Hook_FovSubmenuBtnFactoryInvoke(void* capture, void** pPanel, const char**
     if (pRowElem && *pRowElem) {
         g_ui.gameplayRows.push_back(*pRowElem);
     }
-    LogInfo("[Menu] Creating native 'Field of View (Camera Options)' button row (path=%s)", elemPath);
-    return CreateNativeButtonRow(screen, panel, elemPath, "Field of View (Camera Options)", &g_openSubmenuClickVtable);
+    LogInfo("[Menu] Creating native 'Field of View' button row (path=%s)", elemPath);
+    return CreateNativeButtonRow(screen, panel, elemPath, "Field of View", &g_openSubmenuClickVtable);
 }
 
 void* Hook_BackBtnFactoryInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
@@ -372,7 +371,7 @@ void* Hook_CameraSliderFactoryInvoke(void* capture, void** pPanel, const char** 
     fnSetSliderVal(slider, initDeg / 100.0f);
     g_ui.suppressSliderCb = false;
 
-    // 8. Start hidden until user opens "Field of View (Camera Options)"
+    // 8. Start hidden until user opens "Field of View"
     if (pRowElem && *pRowElem) {
         g_ui.fovSubmenuRows.push_back(*pRowElem);
         SetRowVisibleAndEnabled(*pRowElem, false);
@@ -422,7 +421,7 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
 
     g_ui.Reset(screen);
 
-    // 1. Replace vanilla FOV slider entry with our "Field of View (Camera Options)" button,
+    // 1. Replace vanilla FOV slider entry with our "Field of View" button,
     //    and spy on the other Gameplay rows so we can hide/show them cleanly when toggling sub-menu.
     for (ptrdiff_t i = 0; i < rowCount; ++i) {
         WidgetEntry& entry = gameplayTab.begin[i];
@@ -593,7 +592,7 @@ bool InstallGameplayFovMenuHooks(uintptr_t exeBase) {
         origNoop
     );
 
-    LogInfo("[Menu] Installed Denuvo-safe .srdata hooks for Options -> Gameplay -> Field of View (Camera Options).");
+    LogInfo("[Menu] Installed Denuvo-safe .srdata hooks for Options -> Gameplay -> Field of View.");
     return true;
 }
 

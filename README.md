@@ -3,7 +3,7 @@
 A drop-in 64-bit runtime enhancement mod (`d3d12.dll`) for the PC version of **GRID Legends**. All features run in memory without modifying `GridLegends.exe` or game asset archives.
 
 ## Features
-- **Native `Options → Gameplay → Field of View (Camera Options)` Sub-Menu**: Replaces the vanilla Driver Head-only FOV slider (`55–95`) with a native clickable **`Field of View (Camera Options)`** sub-menu inside **Options → Gameplay**, providing an independent **`30–120` (step `5`)** slider for every driving camera:
+- **Native `Options → Gameplay → Field of View` Sub-Menu**: Replaces the vanilla Driver Head-only FOV slider (`55–95`) with a native clickable **`Field of View`** sub-menu inside **Options → Gameplay**, providing an independent **`30–120` (step `5`)** base horizontal FOV slider for every driving camera (preserving the game's dynamic speed-reactive FOV):
   - **Bumper**
   - **Bonnet**
   - **Dash**
@@ -17,7 +17,7 @@ A drop-in 64-bit runtime enhancement mod (`d3d12.dll`) for the PC version of **G
 ## Installation
 1. Ensure `GridLegends.exe` is unmodified.
 2. Copy `d3d12.dll` from `releases/` into your GRID Legends folder (next to `GridLegends.exe`).
-3. Launch the game normally and open **Options → Gameplay → Field of View (Camera Options)**.
+3. Launch the game normally and open **Options → Gameplay → Field of View**.
 
 To uninstall, delete `d3d12.dll` (and optionally `gridlegends_enhanced.ini` / `gridlegends_enhanced.log`) from your GRID Legends folder.
 

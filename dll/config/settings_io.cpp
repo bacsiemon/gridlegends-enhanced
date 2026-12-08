@@ -87,7 +87,7 @@ bool WriteDefaultIniIfMissing() {
 
     const char* kDefaultIni =
         "; gridlegends-enhanced configuration\n"
-        "; Adjust per-camera FOV in-game under Options -> Gameplay -> Field of View (Camera Options)\n"
+        "; Adjust per-camera FOV in-game under Options -> Gameplay -> Field of View\n"
         "; or edit values below and press F9 to reload.\n\n"
         "[General]\n"
         "Enabled = true\n"

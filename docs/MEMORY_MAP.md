@@ -27,22 +27,28 @@
   - `+0xF4` / `+0xF8`: base `CameraState` frustum (`+0x60` sub-struct)
   - `+0x194` / `+0x198`: **final rendered `CameraState` frustum** (`+0x100` sub-struct, `2 * tan(fovRad / 2)`)
   - `+0x1E0`: `CameraBehaviourComponent*` (`MountedBehaviourComponent` `0x18482D0`, `HeadBehaviourComponent` `0x18481D0`, or `ChaseBehaviourComponent` `0x18480D0`)
-- **Live Rendered FOV Pointer Path (Works for ALL 7 Driving Cameras):**
-  - `beh = [activeCam + 0x1E0]`
-  - `behParams = [beh + 0x20]`
-  - **`*(float*)(behParams + 0x1C)`** = **live horizontal FOV in radians** (`1.39626 rad = 80.0°` for Bumper/Bonnet/Dash/Pillar/NearChase/FarChase; `1.62316 rad = 93.0°` for Cockpit). Recomputes `activeCam + 0x194/+0x198` (`2 * tan(fovRad / 2)`) dynamically!
+- **Per-Frame FOV Pipeline (Works for ALL 7 Driving Cameras):**
+  - `NeCamera::Update` (`0xCCA540`) → `NeCamera::UpdateFrame` (`0xCD7DE0`) → shared `BehaviourComponent::vtable[+0x88]` (`0xDD5A60`, used by `Mounted`, `Head`, and `Chase` components) → `behObj->vtable[+0xB8]` (`0xDF3B20` Chase / `0xDF3D70` Head / `0xDF3FC0` Mounted).
+  - `behComp = [activeCam + 0x1E0]`, `behObj = [behComp + 0x20]` (`CarCameraBehaviour` base layout):
+    - `+0x1C` (`float`): computed base horizontal FOV in radians — **overwritten every frame** by `vtable[+0xB8]` from `+0x20..+0x2C`.
+    - `+0x20` (`uint8_t`): `useFovSliderCurve` (`1` = quadratic Bezier between `min`/`mid`/`max` using vanilla Gameplay slider `t`; `0` = uses `mid` directly).
+    - **`+0x24` (`int32_t`): `fovMinDeg`** — base horizontal FOV min (degrees).
+    - **`+0x28` (`int32_t`): `fovMaxDeg`** — base horizontal FOV max (degrees).
+    - **`+0x2C` (`int32_t`): `fovMidDeg`** — base horizontal FOV mid/default (degrees).
+    - `+0x150` (`float`): live output horizontal FOV in radians (base `+0x1C` plus dynamic speed-reactive delta from `0xDFAA90`, etc.), fed into `tanf` at `0xDD61FB` to write `activeCam + 0x194/+0x198`.
+  - Writing the desired integer degree value to **`behObj + 0x24`, `+0x28`, and `+0x2C`** lets the game's own per-frame update compute the live FOV natively with zero race conditions and preserves dynamic speed-reactive FOV on top of the chosen base angle.
 
 ### Driving Camera Options (7 Views)
 Localization table in `.srdata` at `exe + 0x1A17098..0x1A170C8`:
-| Slot | Localization Key | `car_0!general$` Name(s) | Behaviour Class | Vanilla `behParams+0x1C` |
+| Slot | Localization Key | `car_0!general$` Name(s) | Behaviour Class (`behObj` VTable) | Vanilla `(min/mid/max)` |
 |---|---|---|---|---|
-| `0` | `lng_bumper_camera` | `CamBumper` (`_left`, `_right`, `_reverse`) | `MountedBehaviourComponent` | `1.39626 rad` (`80°`) |
-| `1` | `lng_bonnet_camera` | `CamBonnet` (`_left`, `_right`, `_reverse`) | `MountedBehaviourComponent` | `1.39626 rad` (`80°`) |
-| `2` | `lng_dash_camera` | `CamDash` (`_left`, `_right`, `_reverse`) | `HeadBehaviourComponent` | `1.39626 rad` (`80°`) |
-| `3` | `lng_pillar_camera` | `CamPillar` | `HeadBehaviourComponent` | `1.39626 rad` (`80°`) |
-| `4` | `lng_cockpit_camera` | `CamInterior` / `CamCockpit` | `HeadBehaviourComponent` | `1.62316 rad` (`93°` w/ slider) |
-| `5` | `lng_nearchase_camera` | `CamChase` | `ChaseBehaviourComponent` | `1.39626 rad` (`80°`) |
-| `6` | `lng_farchase_camera` | `CamChaseFar` | `ChaseBehaviourComponent` | `1.39626 rad` (`80°`) |
+| `0` | `lng_bumper_camera` | `CamBumper` (`_left`, `_right`, `_reverse`) | `Mounted` (`0x1848F20`) | `80 / 80 / 80` (`useCurve=1`) |
+| `1` | `lng_bonnet_camera` | `CamBonnet` (`_left`, `_right`, `_reverse`) | `Mounted` (`0x1848F20`) | `80 / 80 / 80` (`useCurve=1`) |
+| `2` | `lng_dash_camera` | `CamDash` (`_left`, `_right`, `_reverse`) | `Head` (`0x1848C80`) | `80 / 80 / 80` (`useCurve=0`) |
+| `3` | `lng_pillar_camera` | `CamPillar` | `Head` (`0x1848C80`) | `80 / 80 / 80` (`useCurve=0`) |
+| `4` | `lng_cockpit_camera` | `CamInterior` / `CamCockpit` | `Head` (`0x1848C80`) | `55 / 75 / 95` (`useCurve=1`) |
+| `5` | `lng_nearchase_camera` | `CamChase` (`_left`, `_right`, `_reverse`) | `Chase` (`0x18489F8`) | `80 / 80 / 80` (`useCurve=0`) |
+| `6` | `lng_farchase_camera` | `CamChaseFar` (`_left`, `_right`, `_reverse`) | `Chase` (`0x18489F8`) | `80 / 80 / 80` (`useCurve=0`) |
 
 ---
 
