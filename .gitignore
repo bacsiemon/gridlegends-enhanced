@@ -1,5 +1,10 @@
-# Build outputs
+# Build outputs & caches
 build/
+dll/build/
+releases/
+.cache/
+__pycache__/
+*.pyc
 out/
 bin/
 obj/
@@ -22,9 +27,10 @@ obj/
 *.suo
 .vscode/
 
-# Logs & runtime dumps
+# Logs, runtime dumps & local configs
 *.log
 *.dmp
+*.mdmp
 *.bin
 
 # OS files
