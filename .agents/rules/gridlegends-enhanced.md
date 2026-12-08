@@ -16,7 +16,11 @@ trigger: always_on
    - Use `py build_dll.py --apply` only when `GridLegends.exe` is not running, and `--restore` to cleanly uninstall.
 4. **Keep documentation in sync**:
    - Update `README.md` (end-user-friendly) and `docs/MEMORY_MAP.md` / `docs/RESEARCH_NOTES.md` whenever adding features, INI keys, hotkeys, or verified RVAs/pointer chains.
-5. **Git hygiene**:
+5. **Tooling & shell hygiene (avoid `exit 1` churn)**:
+   - Workspace root may be the parent folder (`d:\Games\Mods\GRID Legends mod`); invoke tools with `py gridlegends-enhanced/tools/safe_disasm.py ...` (or `cd gridlegends-enhanced` first). Both `safe_disasm.py` and `inspect_assets.py` resolve `.cache/` relative to their own script path.
+   - Prefer built-in offline CLI subcommands (`tools/safe_disasm.py` for binary/cache analysis and `tools/inspect_assets.py` for `.erp` / Wwise XML) over ad-hoc inline scripts.
+   - When a custom Python snippet is needed in PowerShell (`pwsh`), **never** use `py -c "..."` with escaped quotes or Python 3.11 f-string backslashes — pipe a single-quoted here-string instead: `@' ... '@ | py -`.
+6. **Git hygiene**:
    - Only create git commits when explicitly requested by the user.
    - Never commit compiled outputs, game binaries, logs, crash dumps, or release folders (`dll/build/`, `releases/`, `.cache/`, `*.dll`, `*.log`).
 
@@ -25,6 +29,6 @@ trigger: always_on
 - `dll/core/`: `d3d12.dll` proxy (`d3d12_proxy.cpp`, `d3d12_thunks.asm`, `d3d12.def`) and thread-safe file logger (`logger.cpp`).
 - `dll/config/`: `.ini` configuration schema and persistence (`settings.h`, `settings_io.cpp`).
 - `dll/camera/`: Per-camera FOV runtime controller (`fov_controller.h`, `fov_controller.cpp`).
-- `dll/menus/`: Native `Options → Gameplay → Field of View` sub-menu injector (`gameplay_fov_menu.h`, `gameplay_fov_menu.cpp`).
-- `tools/`: Shared baseline exe metadata (`common.py`) and cached offline x64 disassembler/analyzer (`safe_disasm.py`, backed by `.cache/gridlegends_cache.sqlite`).
+- `dll/menus/`: Native UI hooks (`gameplay_fov_menu.*`, `video_options_menu.*`, `intro_skip.*`).
+- `tools/`: Shared baseline exe metadata (`common.py`), cached offline x64 disassembler/analyzer (`safe_disasm.py`, backed by `.cache/gridlegends_cache.sqlite` + `.pdata` bounds), and offline `.erp`/Wwise asset inspector (`inspect_assets.py`).
 - `docs/` & `.agents/`: Technical memory map, research notes, and AI rules/playbook.

@@ -50,7 +50,19 @@ PROCESS_QUERY_INFORMATION = 0x0400
 
 def parse_hex(val: str) -> int:
     s = val.strip()
-    return int(s, 16) if s.lower().startswith("0x") else int(s, 10)
+    if s.lower().startswith("0x"):
+        return int(s, 16)
+    if any(c in "abcdefABCDEF" for c in s):
+        return int(s, 16)
+    return int(s, 10)
+
+
+def parse_end_or_len(val: str) -> tuple[bool, int]:
+    """Parse either an absolute VA/RVA or a '+len' offset (e.g. '+0x200')."""
+    s = val.strip()
+    if s.startswith("+"):
+        return True, parse_hex(s[1:])
+    return False, parse_hex(s)
 
 
 def normalize_va(addr: int, base_va: int) -> int:
@@ -220,7 +232,81 @@ def take_snapshot(conn: sqlite3.Connection, pid: int | None = None) -> int:
 
     total_mb = sum(len(b) for _, _, _, b in captured) / (1024 * 1024)
     print(f"Cached {len(captured)} unpacked sections ({total_mb:.2f} MB) in {CACHE_DB_PATH}")
+    load_pdata_from_exe(conn, base_va, quiet=False)
     return base_va
+
+
+def _find_game_exe_path(exe_override: str | None = None) -> pathlib.Path | None:
+    if exe_override:
+        p = pathlib.Path(to_host_path(exe_override))
+        return p if p.is_file() else None
+    p = pathlib.Path(to_host_path(DEFAULT_GAME_DIR)) / "GridLegends.exe"
+    return p if p.is_file() else None
+
+
+def load_pdata_from_exe(
+    conn: sqlite3.Connection,
+    base_va: int,
+    exe_override: str | None = None,
+    quiet: bool = False,
+) -> int:
+    """Load exact x64 RUNTIME_FUNCTION bounds from the unencrypted PE Exception Table (.pdata) on disk."""
+    exe_path = _find_game_exe_path(exe_override)
+    if exe_path is None:
+        if not quiet:
+            print("Note: GridLegends.exe not found on disk; skipping offline .pdata function-table import.")
+        return 0
+
+    with open(exe_path, "rb") as f:
+        hdr = f.read(0x1000)
+        if len(hdr) < 0x100 or hdr[:2] != b"MZ":
+            return 0
+        pe_off = struct.unpack_from("<I", hdr, 0x3C)[0]
+        num_sec = struct.unpack_from("<H", hdr, pe_off + 6)[0]
+        opt_sz = struct.unpack_from("<H", hdr, pe_off + 20)[0]
+        # PE32+ DataDirectory[3] = Exception Table (.pdata)
+        exc_rva, exc_sz = struct.unpack_from("<II", hdr, pe_off + 24 + 112 + 3 * 8)
+        if exc_rva == 0 or exc_sz < 12:
+            return 0
+
+        sec_off = pe_off + 24 + opt_sz
+        pdata_file_off = None
+        udata_rva, udata_size = UDATA_RVA, UDATA_SIZE
+        for i in range(num_sec):
+            raw_name = hdr[sec_off + i * 40 : sec_off + i * 40 + 8].split(b"\x00")[0].decode("ascii", "ignore")
+            vsz, srva, rsz, rptr = struct.unpack_from("<IIII", hdr, sec_off + i * 40 + 8)
+            if raw_name == ".udata":
+                udata_rva, udata_size = srva, vsz
+            span = max(vsz, rsz)
+            if srva <= exc_rva < srva + span:
+                pdata_file_off = rptr + (exc_rva - srva)
+
+        if pdata_file_off is None:
+            return 0
+
+        f.seek(pdata_file_off)
+        pdata = f.read(exc_sz)
+
+    udata_end = udata_rva + udata_size
+    rows: list[tuple[int, int]] = []
+    n_entries = len(pdata) // 12
+    for i in range(n_entries):
+        begin_rva, end_rva, _unwind = struct.unpack_from("<III", pdata, i * 12)
+        if udata_rva <= begin_rva < end_rva <= udata_end:
+            rows.append((base_va + begin_rva, base_va + end_rva))
+
+    if not rows:
+        return 0
+
+    with conn:
+        conn.execute("DELETE FROM funcs")
+        conn.executemany("INSERT OR REPLACE INTO funcs (start_va, stop_va) VALUES (?, ?)", rows)
+        conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('pdata_loaded', '1')")
+        conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('pdata_count', ?)", (str(len(rows)),))
+
+    if not quiet:
+        print(f"Loaded {len(rows):,} exact RUNTIME_FUNCTION bounds from {exe_path.name} (.pdata)")
+    return len(rows)
 
 
 class SectionStore:
@@ -281,6 +367,9 @@ class SectionStore:
 def _ensure_snapshot(conn: sqlite3.Connection) -> SectionStore:
     store = SectionStore(conn)
     if store.has_snapshot():
+        row = conn.execute("SELECT v FROM meta WHERE k = 'pdata_loaded'").fetchone()
+        if not row or row[0] != "1":
+            load_pdata_from_exe(conn, store.base_va, quiet=True)
         return store
     if _find_game_pid() is not None:
         take_snapshot(conn)
@@ -350,14 +439,19 @@ def _disasm_and_cache(store: SectionStore, start_va: int, stop_va: int) -> list[
     return rows
 
 
-def _resolve_func_bounds(store: SectionStore, target_va: int) -> tuple[int, int]:
-    # Check cached function bounds first
+def _lookup_enclosing_func(store: SectionStore, va: int) -> tuple[int, int] | None:
     hit = store.conn.execute(
-        "SELECT start_va, stop_va FROM funcs WHERE start_va <= ? AND stop_va > ? LIMIT 1",
-        (target_va, target_va),
+        "SELECT start_va, stop_va FROM funcs WHERE start_va <= ? AND stop_va > ? ORDER BY start_va DESC LIMIT 1",
+        (va, va),
     ).fetchone()
+    return (int(hit[0]), int(hit[1])) if hit else None
+
+
+def _resolve_func_bounds(store: SectionStore, target_va: int) -> tuple[int, int]:
+    # Check cached / .pdata function bounds first
+    hit = _lookup_enclosing_func(store, target_va)
     if hit:
-        return int(hit[0]), int(hit[1])
+        return hit
 
     udata_rva, udata_size, udata = store.sections[".udata"]
     udata_start = store.base_va + udata_rva
@@ -440,7 +534,9 @@ def cmd_callers(store: SectionStore, target_va: int, limit: int) -> None:
     hits.sort()
     print(f"Callers/jumps to 0x{target_va:X} (rva=0x{target_va - store.base_va:X}): {len(hits)} hit(s)")
     for va, mnem in hits[:limit]:
-        print(f"  0x{va:X} (rva=0x{va - store.base_va:X}): {mnem} 0x{target_va:X}")
+        fn = _lookup_enclosing_func(store, va)
+        fn_note = f"  [in func 0x{fn[0] - store.base_va:X}+0x{va - fn[0]:X}]" if fn else ""
+        print(f"  0x{va:X} (rva=0x{va - store.base_va:X}): {mnem} 0x{target_va:X}{fn_note}")
     if len(hits) > limit:
         print(f"  ... ({len(hits) - limit} more)")
 
@@ -509,7 +605,33 @@ def cmd_xrefs(store: SectionStore, target_va: int, limit: int) -> None:
 
     print(f"RIP-relative xrefs to 0x{target_va:X} (rva=0x{target_va - store.base_va:X}): {len(hits)} hit(s)")
     for va, asm in hits:
-        print(f"  0x{va:X} (rva=0x{va - store.base_va:X}): {asm}")
+        fn = _lookup_enclosing_func(store, va)
+        fn_note = f"  [in func 0x{fn[0] - store.base_va:X}+0x{va - fn[0]:X}]" if fn else ""
+        print(f"  0x{va:X} (rva=0x{va - store.base_va:X}): {asm}{fn_note}")
+
+
+def cmd_ptr_xrefs(store: SectionStore, target_va: int, limit: int) -> None:
+    """Find 8-byte aligned 64-bit pointers to target_va inside cached .rdata/.srdata."""
+    needle = struct.pack("<Q", target_va)
+    hits: list[tuple[str, int]] = []
+    for sec_name in (".rdata", ".srdata"):
+        sec = store.sections.get(sec_name)
+        if not sec:
+            continue
+        srva, _ssize, data = sec
+        pos = 0
+        while len(hits) < limit:
+            idx = data.find(needle, pos)
+            if idx == -1:
+                break
+            pos = idx + 1
+            if (idx & 7) != 0:
+                continue
+            hits.append((sec_name, store.base_va + srva + idx))
+
+    print(f"64-bit pointer xrefs to 0x{target_va:X} (rva=0x{target_va - store.base_va:X}): {len(hits)} hit(s)")
+    for sec_name, va in hits:
+        print(f"  0x{va:X} (rva=0x{va - store.base_va:X} {sec_name})")
 
 
 def cmd_vtable(store: SectionStore, vt_va: int, count: int) -> None:
@@ -521,6 +643,69 @@ def cmd_vtable(store: SectionStore, vt_va: int, count: int) -> None:
         sec = store.section_of(fn)
         rva_note = f" (rva=0x{fn - store.base_va:X} {sec})" if sec else ""
         print(f"  [{i:2d}] +0x{i * 8:02X}: 0x{fn:016X}{rva_note}")
+
+
+def cmd_qwords(store: SectionStore, start_va: int, count: int) -> None:
+    """Dump 64-bit QWORDs from cached sections with pointer/string/float annotations."""
+    sec = store.section_of(start_va)
+    print(f"QWORDs @ 0x{start_va:X} (rva=0x{start_va - store.base_va:X}, section={sec}):")
+    for i in range(count):
+        va = start_va + i * 8
+        raw = store.read_bytes(va, 8)
+        if raw is None:
+            break
+        q = struct.unpack("<Q", raw)[0]
+        target_sec = store.section_of(q)
+        note = ""
+        if target_sec:
+            s = store.read_cstr(q)
+            if s:
+                note = f"  -> {target_sec} rva=0x{q - store.base_va:X} {s!r}"
+            else:
+                note = f"  -> {target_sec} rva=0x{q - store.base_va:X}"
+        elif q != 0:
+            u0, u1 = struct.unpack("<II", raw)
+            f0, f1 = struct.unpack("<ff", raw)
+            note = f"  (u32=0x{u0:X},0x{u1:X} | f32={f0:.4g},{f1:.4g})"
+        print(f"  +0x{i * 8:03X} [0x{va:X}]: 0x{q:016X}{note}")
+
+
+def cmd_hexdump(store: SectionStore, start_va: int, size: int) -> None:
+    """Print a hex + ASCII dump of cached section bytes."""
+    raw = store.read_bytes(start_va, size)
+    if raw is None:
+        raise RuntimeError(f"Range 0x{start_va:X}..0x{start_va + size:X} is outside cached sections.")
+    sec = store.section_of(start_va)
+    print(f"Hexdump @ 0x{start_va:X} (rva=0x{start_va - store.base_va:X}, size=0x{size:X}, section={sec}):")
+    for off in range(0, len(raw), 16):
+        chunk = raw[off : off + 16]
+        hex_part = " ".join(f"{b:02X}" for b in chunk)
+        asc_part = "".join(chr(b) if 0x20 <= b < 0x7F else "." for b in chunk)
+        print(f"  0x{start_va + off:X} (+0x{off:03X}): {hex_part:<47s}  |{asc_part}|")
+
+
+def cmd_sql(conn: sqlite3.Connection, query: str, limit: int) -> None:
+    """Run a read-only SELECT query against .cache/gridlegends_cache.sqlite."""
+    q = query.strip()
+    if not q.lower().startswith(("select", "pragma", "explain", "with")):
+        raise RuntimeError("--sql only permits read-only SELECT/PRAGMA/WITH queries.")
+    cur = conn.execute(q)
+    cols = [d[0] for d in (cur.description or [])]
+    rows = cur.fetchmany(limit)
+    if cols:
+        print(" | ".join(cols))
+        print("-" * max(16, len(" | ".join(cols))))
+    for row in rows:
+        fmt = []
+        for v in row:
+            if isinstance(v, bytes):
+                fmt.append(f"<blob {len(v)}B>")
+            elif isinstance(v, int) and v >= 0x100000000:
+                fmt.append(f"0x{v:X}")
+            else:
+                fmt.append(str(v))
+        print(" | ".join(fmt))
+    print(f"({len(rows)} row(s) shown, limit={limit})")
 
 
 def cmd_build_index(store: SectionStore) -> None:
@@ -570,7 +755,10 @@ def cmd_status() -> None:
     db_mb = CACHE_DB_PATH.stat().st_size / (1024 * 1024)
     print(f"Cache DB   : {CACHE_DB_PATH} ({db_mb:.2f} MB)")
     print(f"Snapshot   : {meta.get('snapshot_utc', 'none')} (base=0x{int(meta.get('base_va', DEFAULT_IMAGE_BASE)):X})")
-    print(f"Full index : {meta.get('full_index', '0')} | cached insns={n_insns:,} | cached funcs={n_funcs:,}")
+    print(
+        f"Full index : {meta.get('full_index', '0')} | pdata={meta.get('pdata_loaded', '0')} "
+        f"| cached insns={n_insns:,} | cached funcs={n_funcs:,}"
+    )
     for name, rva, size in secs:
         print(f"  section {name:7s}: rva=0x{rva:08X} size=0x{size:08X} ({size / (1024 * 1024):.2f} MB)")
 
@@ -580,18 +768,28 @@ def main() -> int:
         description="Cached offline disassembly & binary analysis viewer for GRID Legends (x64 / Denuvo)."
     )
     p.add_argument("start", nargs="?", type=parse_hex, help="Start VA or RVA in .udata (e.g. 0x140DD5A60 or 0xDD5A60)")
-    p.add_argument("stop", nargs="?", type=parse_hex, help="Stop VA or RVA in .udata")
+    p.add_argument("stop", nargs="?", type=str, help="Stop VA/RVA or +length (e.g. 0x140DD5C00 or +0x200)")
+    p.add_argument("-s", "--start", dest="opt_start", type=parse_hex, help="Start VA/RVA (alias for positional start)")
+    p.add_argument("-e", "--end", dest="opt_stop", type=str, help="Stop VA/RVA or +length (alias for positional stop)")
+    p.add_argument("-l", "--length", dest="opt_len", type=parse_hex, help="Byte length to disassemble from start")
     p.add_argument("--snapshot", action="store_true", help="Snapshot unpacked .udata/.rdata/.srdata from running GridLegends.exe")
+    p.add_argument("--load-pdata", action="store_true", help="Import exact x64 RUNTIME_FUNCTION bounds from GridLegends.exe .pdata on disk")
+    p.add_argument("--exe", type=str, default=None, help="Optional path to GridLegends.exe for --load-pdata")
     p.add_argument("--pid", type=int, default=None, help="Optional GridLegends.exe PID for --snapshot")
     p.add_argument("--status", action="store_true", help="Show cache status and stats")
     p.add_argument("--build-index", action="store_true", help="Pre-index full .udata into SQLite insns table")
-    p.add_argument("--func", type=parse_hex, help="Resolve enclosing int3-delimited function around VA/RVA")
+    p.add_argument("--func", type=parse_hex, help="Resolve enclosing function around VA/RVA (uses .pdata when loaded)")
     p.add_argument("--callers", type=parse_hex, help="Find all call/jmp rel32 callers of target VA/RVA")
     p.add_argument("--strings", type=str, help="Search cached .rdata/.srdata ASCII strings (case-insensitive)")
     p.add_argument("--xrefs", type=parse_hex, help="Find RIP-relative xrefs in .udata to target VA/RVA")
+    p.add_argument("--ptr-xrefs", type=parse_hex, help="Find 8-byte aligned 64-bit pointers in .rdata/.srdata to target VA/RVA")
     p.add_argument("--vtable", type=parse_hex, help="Dump 64-bit vtable slots at VA/RVA")
-    p.add_argument("--count", type=int, default=24, help="Slot count for --vtable (default: 24)")
-    p.add_argument("--limit", type=int, default=30, help="Max results for --callers/--strings/--xrefs (default: 30)")
+    p.add_argument("--qwords", type=parse_hex, help="Dump annotated 64-bit QWORDs at VA/RVA in cached sections")
+    p.add_argument("--hexdump", type=parse_hex, help="Hex + ASCII dump at VA/RVA in cached sections")
+    p.add_argument("--size", type=parse_hex, default=0x100, help="Byte size for --hexdump (default: 0x100)")
+    p.add_argument("--sql", type=str, help="Run a read-only SELECT query against .cache/gridlegends_cache.sqlite")
+    p.add_argument("--count", type=int, default=24, help="Slot/entry count for --vtable/--qwords (default: 24)")
+    p.add_argument("--limit", type=int, default=30, help="Max results for --callers/--strings/--xrefs/--ptr-xrefs/--sql (default: 30)")
     p.add_argument("--max-lines", type=int, default=0, help="Max disassembly lines to print (0 = unlimited)")
     args = p.parse_args()
 
@@ -599,17 +797,25 @@ def main() -> int:
         cmd_status()
         return 0
 
+    start_arg = args.opt_start if args.opt_start is not None else args.start
+    stop_arg = args.opt_stop if args.opt_stop is not None else args.stop
+
     has_action = any(
         x is not None and x is not False
         for x in (
             args.snapshot,
+            args.load_pdata,
             args.build_index,
             args.callers,
             args.strings,
             args.xrefs,
+            args.ptr_xrefs,
             args.vtable,
+            args.qwords,
+            args.hexdump,
+            args.sql,
             args.func,
-            args.start,
+            start_arg,
         )
     )
     if not has_action:
@@ -621,9 +827,15 @@ def main() -> int:
         if args.snapshot:
             take_snapshot(conn, args.pid)
             return 0
+        if args.sql is not None:
+            cmd_sql(conn, args.sql, args.limit)
+            return 0
 
         store = _ensure_snapshot(conn)
 
+        if args.load_pdata:
+            load_pdata_from_exe(conn, store.base_va, exe_override=args.exe, quiet=False)
+            return 0
         if args.build_index:
             cmd_build_index(store)
             return 0
@@ -636,21 +848,40 @@ def main() -> int:
         if args.xrefs is not None:
             cmd_xrefs(store, normalize_va(args.xrefs, store.base_va), args.limit)
             return 0
+        if args.ptr_xrefs is not None:
+            cmd_ptr_xrefs(store, normalize_va(args.ptr_xrefs, store.base_va), args.limit)
+            return 0
         if args.vtable is not None:
             cmd_vtable(store, normalize_va(args.vtable, store.base_va), args.count)
+            return 0
+        if args.qwords is not None:
+            cmd_qwords(store, normalize_va(args.qwords, store.base_va), args.count)
+            return 0
+        if args.hexdump is not None:
+            cmd_hexdump(store, normalize_va(args.hexdump, store.base_va), args.size)
             return 0
 
         if args.func is not None:
             target = normalize_va(args.func, store.base_va)
             start_va, stop_va = _resolve_func_bounds(store, target)
             rows = _disasm_and_cache(store, start_va, stop_va)
-            print(f"GridLegends.exe (cached .udata): func 0x{start_va:X}..0x{stop_va:X} (rva 0x{start_va - store.base_va:X})")
+            src = "pdata" if store.conn.execute("SELECT v FROM meta WHERE k = 'pdata_loaded'").fetchone() else "heuristic"
+            print(
+                f"GridLegends.exe (cached .udata, {src}): func 0x{start_va:X}..0x{stop_va:X} "
+                f"(rva 0x{start_va - store.base_va:X}, size=0x{stop_va - start_va:X})"
+            )
             print("\n".join(_filter_and_format(store, rows, max(args.max_lines, 0))))
             return 0
 
-        if args.start is not None and args.stop is not None:
-            start_va = normalize_va(args.start, store.base_va)
-            stop_va = normalize_va(args.stop, store.base_va)
+        if start_arg is not None:
+            start_va = normalize_va(start_arg, store.base_va)
+            if args.opt_len is not None:
+                stop_va = start_va + args.opt_len
+            elif stop_arg is not None:
+                is_rel, val = parse_end_or_len(stop_arg)
+                stop_va = (start_va + val) if is_rel else normalize_va(val, store.base_va)
+            else:
+                stop_va = start_va + 0x100
             if stop_va <= start_va:
                 p.error("stop must be greater than start.")
             rows = _disasm_and_cache(store, start_va, stop_va)
