@@ -1,4 +1,5 @@
 #include "menus/video_options_menu.h"
+#include "menus/options_combo_ui.h"
 #include "config/settings.h"
 #include "core/logger.h"
 
@@ -14,12 +15,22 @@ constexpr uintptr_t kRvaNoopFn                     = 0x0007D8B0;
 constexpr uintptr_t kRvaCopyQwordFn                = 0x001D9970;
 constexpr uintptr_t kRvaSetToggleValue             = 0x00361AA0;
 constexpr uintptr_t kRvaVideoHoverAnim             = 0x00424240;
+constexpr uintptr_t kRvaOrigVideoOnApplyInvoke     = 0x00499150;
 constexpr uintptr_t kRvaOrigVideoInfoPanelInvoke   = 0x00499250;
+constexpr uintptr_t kRvaOrigVideoOnBackInvoke      = 0x004992F0;
+constexpr uintptr_t kRvaOrigVideoOnRestoreInvoke   = 0x00499410;
 constexpr uintptr_t kRvaOrigVideoTab1FirstInvoke   = 0x00499460;
 constexpr uintptr_t kRvaAddSmartScreenBoolToggle   = 0x004DF800;
+constexpr uintptr_t kRvaSetChangedOptionVis        = 0x008E0400; // Control::SetChangedOptionVisible(control, uint8_t)
 
 // Writable .srdata CmuiFunc vtable & MSVC thread-safe static init guard RVAs
 // for OptionsVideoScreen (0x1404A1FE0 & 0x1404A2910)
+constexpr uintptr_t kRvaSrVideoOnApplyVTable       = 0x01A77C28;
+constexpr uintptr_t kRvaSrVideoOnApplyGuard        = 0x01A77C48;
+constexpr uintptr_t kRvaSrVideoOnBackVTable        = 0x01A77C50;
+constexpr uintptr_t kRvaSrVideoOnBackGuard         = 0x01A77C70;
+constexpr uintptr_t kRvaSrVideoOnRestoreVTable     = 0x01A77C78;
+constexpr uintptr_t kRvaSrVideoOnRestoreGuard      = 0x01A77C98;
 constexpr uintptr_t kRvaSrVideoInfoPanelVTable     = 0x01A77CA0;
 constexpr uintptr_t kRvaSrVideoInfoPanelGuard      = 0x01A77CC0;
 constexpr uintptr_t kRvaSrVideoTab1FirstVTable     = 0x01A77FE8;
@@ -70,6 +81,7 @@ struct SmartScreenConfig {
 static_assert(offsetof(SmartScreenConfig, infoPanelFn) + 8 == 0x28, "SmartScreenConfig::infoPanelFn.capture offset mismatch");
 
 using FnCopyQword = void(*)(void* dst, const void* src);
+using FnVoidCapture = void(*)(void* capture);
 using FnSetToggleValue = uint8_t(*)(void* toggleWidget, uint8_t val);
 using FnSetHoverCallback = void(*)(void* toggleWidget, CmuiFunc* cb);
 using FnAddSmartScreenBoolToggle = void(*)(
@@ -85,6 +97,7 @@ using FnAddSmartScreenBoolToggle = void(*)(
 struct VideoMenuState {
     SmartScreenConfig* pendingCfg = nullptr;
     void* pendingScreen = nullptr;
+    void* currentScreen = nullptr;
     bool injected = false;
     bool suppressToggleCb = false;
     void* skipIntroToggle = nullptr;
@@ -117,12 +130,14 @@ void* Hook_SkipIntroPostCreate(void* capture, void** /*pPanel*/, const char** /*
         return nullptr;
     }
 
-    // 1. Sync initial Off/On state from settings without writing back to INI
+    // 1. Sync initial Off/On state from settings without writing back to INI, and hide changed_option dot
     auto fnSetToggle = reinterpret_cast<FnSetToggleValue>(g_exeBase + kRvaSetToggleValue);
     bool initVal = GetSettings().skipIntro;
     g_videoUi.suppressToggleCb = true;
     fnSetToggle(toggle, initVal ? 1 : 0);
     g_videoUi.suppressToggleCb = false;
+    using FnSetChangedVis = void(*)(void*, uint8_t);
+    reinterpret_cast<FnSetChangedVis>(g_exeBase + kRvaSetChangedOptionVis)(toggle, 0);
 
     // 2. Register native focus/hover animation callback (matches VSync / Motion Blur)
     if (screen) {
@@ -157,8 +172,47 @@ void Hook_VideoInfoPanelCopy(void* dstCapture, const void* srcCapture) {
 
     g_videoUi.pendingCfg = cfg;
     g_videoUi.pendingScreen = screen;
+    g_videoUi.currentScreen = screen;
     g_videoUi.injected = false;
     g_videoUi.skipIntroToggle = nullptr;
+    RegisterVideoOptionsScreen(screen);
+    ResetOptionsComboUiForScreen(screen);
+}
+
+void* Hook_VideoInfoPanelInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
+    // Fires inside SmartScreen::Instantiate AFTER both Tab 0 (Basic) and Tab 1 (Advanced)
+    // have completely populated, and BEFORE any widget is instantiated!
+    if (capture) {
+        auto* cfg = reinterpret_cast<SmartScreenConfig*>(
+            reinterpret_cast<uintptr_t>(capture) - (offsetof(SmartScreenConfig, infoPanelFn) + 8)
+        );
+        void* screen = *reinterpret_cast<void* const*>(capture);
+        if (cfg && screen) {
+            RegisterVideoOptionsScreen(screen);
+            WrapSmartScreenComboTabs(screen, cfg, 0);
+        }
+    }
+    using FnInfoInvoke = void*(*)(void*, void**, const char**, void**);
+    return reinterpret_cast<FnInfoInvoke>(g_exeBase + kRvaOrigVideoInfoPanelInvoke)(
+        capture, pPanel, pElemPath, pRowElem);
+}
+
+void Hook_VideoOnBack(void* capture) {
+    if (HandleOptionsComboBackPressed(g_videoUi.currentScreen)) {
+        return;
+    }
+    auto fnOrigBack = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigVideoOnBackInvoke);
+    fnOrigBack(capture);
+}
+
+void Hook_VideoOnApply(void* capture) {
+    CloseOptionsComboDropdown(g_videoUi.currentScreen);
+    reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigVideoOnApplyInvoke)(capture);
+}
+
+void Hook_VideoOnRestore(void* capture) {
+    CloseOptionsComboDropdown(g_videoUi.currentScreen);
+    reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigVideoOnRestoreInvoke)(capture);
 }
 
 void Hook_VideoTab1FirstMove(void* dstCapture, const void* srcCapture) {
@@ -239,9 +293,33 @@ bool InstallVideoOptionsMenuHooks(uintptr_t exeBase) {
 
     // Patch writable .srdata CmuiFunc vtables on OptionsVideoScreen (zero .text patching)
     InstallSrdataVtableHook(
+        kRvaSrVideoOnApplyVTable,
+        kRvaSrVideoOnApplyGuard,
+        reinterpret_cast<void*>(&Hook_VideoOnApply),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    );
+    InstallSrdataVtableHook(
+        kRvaSrVideoOnBackVTable,
+        kRvaSrVideoOnBackGuard,
+        reinterpret_cast<void*>(&Hook_VideoOnBack),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    );
+    InstallSrdataVtableHook(
+        kRvaSrVideoOnRestoreVTable,
+        kRvaSrVideoOnRestoreGuard,
+        reinterpret_cast<void*>(&Hook_VideoOnRestore),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    );
+    InstallSrdataVtableHook(
         kRvaSrVideoInfoPanelVTable,
         kRvaSrVideoInfoPanelGuard,
-        reinterpret_cast<void*>(exeBase + kRvaOrigVideoInfoPanelInvoke),
+        reinterpret_cast<void*>(&Hook_VideoInfoPanelInvoke),
         reinterpret_cast<void*>(&Hook_VideoInfoPanelCopy),
         origCopyQword,
         origNoop
@@ -255,7 +333,7 @@ bool InstallVideoOptionsMenuHooks(uintptr_t exeBase) {
         origNoop
     );
 
-    LogInfo("[Menu] Installed Denuvo-safe .srdata hooks for Options -> Video -> Basic (Skip Intro).");
+    LogInfo("[Menu] Installed Denuvo-safe .srdata hooks for Options -> Video (Basic + Advanced + Skip Intro).");
     return true;
 }
 

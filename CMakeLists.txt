@@ -41,6 +41,7 @@ set(GL_MOD_SOURCES
     dll/camera/fov_controller.cpp
 
     # Native menus & boot flow
+    dll/menus/options_combo_ui.cpp
     dll/menus/gameplay_fov_menu.cpp
     dll/menus/video_options_menu.cpp
     dll/menus/intro_skip.cpp

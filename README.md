@@ -6,6 +6,10 @@ A drop-in quality-of-life mod for **GRID Legends** (PC). Everything runs in memo
 
 - **Per-Camera Field of View** (`Options → Gameplay → Field of View`): Set an independent FOV (`30–120`) for every driving camera—Bumper, Bonnet, Dash, Pillar, Cockpit, Near Chase, and Far Chase—while preserving dynamic speed FOV.
 - **Skip Intro** (`Options → Video → Basic → Skip Intro`): Skip startup logos, warnings, and the initial title screen to jump straight to connecting online (story/career cutscenes are unaffected).
+- **Modern Native Options Controls** (Gameplay, Video Basic & Advanced, Audio, Controls):
+  - True boolean settings (`Disabled / Enabled`, `Off / On`) use a sleek native Switch + Label right-aligned on the row.
+  - Multi-option settings (including 2-option non-boolean choices, scrollable Resolution / Music Track lists, and all Video Advanced settings) open a native floating dropdown combo box with automatic upward flipping, keyboard/gamepad hold-repeat navigation, native hover audio, and Esc/B dismissal.
+  - Sliders hide cluttered `< >` arrows while preserving full keyboard, controller, and mouse drag support.
 - **Native UI Integration**: Full controller, keyboard, and mouse support, working Restore Defaults, and automatic settings persistence in `gridlegends_enhanced.ini`.
 
 ## Installation

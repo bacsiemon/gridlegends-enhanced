@@ -1,4 +1,5 @@
 #include "menus/gameplay_fov_menu.h"
+#include "menus/options_combo_ui.h"
 #include "camera/fov_controller.h"
 #include "config/settings.h"
 #include "core/logger.h"
@@ -35,6 +36,7 @@ constexpr uintptr_t kRvaAttachWidget           = 0x008C9A90;
 constexpr uintptr_t kRvaFindElementByPath      = 0x008CE9F0;
 constexpr uintptr_t kRvaGetLocalizedString     = 0x008D0D90;
 constexpr uintptr_t kRvaUiSetEnabled           = 0x008DF5A0;
+constexpr uintptr_t kRvaSetChangedOptionVis    = 0x008E0400; // Control::SetChangedOptionVisible(control, uint8_t)
 constexpr uintptr_t kRvaUiSetVisible           = 0x008E3090;
 constexpr uintptr_t kRvaGetUiAllocator         = 0x008F8250;
 
@@ -123,6 +125,7 @@ struct GameplayMenuState {
     std::vector<void*> gameplayRows;
     std::vector<void*> fovSubmenuRows;
     void* cameraSliders[CAM_COUNT] = {};
+    float savedFovDeg[CAM_COUNT] = {};
 
     void Reset(void* screen) {
         currentScreen = screen;
@@ -132,6 +135,7 @@ struct GameplayMenuState {
         fovSubmenuRows.clear();
         for (int i = 0; i < CAM_COUNT; ++i) {
             cameraSliders[i] = nullptr;
+            savedFovDeg[i] = 0.0f;
         }
     }
 };
@@ -163,6 +167,22 @@ void SetRowVisibleAndEnabled(void* rowElem, bool show) {
     fnEn(rowElem, show ? 1 : 0);
 }
 
+void SnapshotSavedFovs() {
+    const auto& cfg = GetSettings();
+    for (int i = 0; i < CAM_COUNT; ++i) {
+        g_ui.savedFovDeg[i] = (cfg.cameraFovDeg[i] > 0.0f)
+                                  ? cfg.cameraFovDeg[i]
+                                  : kCameraSlots[i].sliderDefaultDeg;
+    }
+}
+
+void UpdateSliderChangedDot(int slot, float curDeg) {
+    if (slot < 0 || slot >= CAM_COUNT || !g_ui.cameraSliders[slot] || g_exeBase == 0) return;
+    bool changed = std::fabs(curDeg - g_ui.savedFovDeg[slot]) >= 0.25f;
+    reinterpret_cast<FnUiSetBool>(g_exeBase + kRvaSetChangedOptionVis)(
+        g_ui.cameraSliders[slot], changed ? 1 : 0);
+}
+
 void SyncSlidersFromSettings() {
     auto fnSetVal = reinterpret_cast<FnSetSliderValue>(g_exeBase + kRvaSetSliderValue);
     const auto& cfg = GetSettings();
@@ -171,6 +191,7 @@ void SyncSlidersFromSettings() {
         if (g_ui.cameraSliders[i] != nullptr) {
             float deg = (cfg.cameraFovDeg[i] > 0.0f) ? cfg.cameraFovDeg[i] : kCameraSlots[i].sliderDefaultDeg;
             fnSetVal(g_ui.cameraSliders[i], deg / 100.0f);
+            UpdateSliderChangedDot(i, deg);
         }
     }
     g_ui.suppressSliderCb = false;
@@ -178,6 +199,9 @@ void SyncSlidersFromSettings() {
 
 void SetFovSubmenuOpen(bool open) {
     if (g_ui.inFovSubmenu == open) return;
+    if (open) {
+        CloseOptionsComboDropdown(g_ui.currentScreen);
+    }
     g_ui.inFovSubmenu = open;
     LogInfo("[Menu] Field of View sub-menu -> %s (gameplayRows=%zu, fovRows=%zu)",
             open ? "OPEN" : "CLOSED",
@@ -219,6 +243,7 @@ void Hook_OnCameraSliderChanged(void* capture, const float* newValPtr) {
 
     LogInfo("[Menu] Camera FOV slider changed: %s -> %.0f deg", kCameraSlots[slot].iniKey, deg);
     NotifyCameraFovChanged(slot, deg);
+    UpdateSliderChangedDot(slot, deg);
 }
 
 void* Hook_GameplayRowSpyInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
@@ -227,11 +252,15 @@ void* Hook_GameplayRowSpyInvoke(void* capture, void** pPanel, const char** pElem
     if (pRowElem && *pRowElem) {
         g_ui.gameplayRows.push_back(*pRowElem);
     }
+    void* widget = nullptr;
     if (origVtable && origVtable->invoke) {
         auto origInvoke = reinterpret_cast<FnWidgetFactoryInvoke>(origVtable->invoke);
-        return origInvoke(capture, pPanel, pElemPath, pRowElem);
+        widget = origInvoke(capture, pPanel, pElemPath, pRowElem);
     }
-    return nullptr;
+    if (widget && pRowElem && *pRowElem) {
+        OnOptionsComboWidgetCreated(g_ui.currentScreen, widget, *pRowElem);
+    }
+    return widget;
 }
 
 void* CreateNativeButtonRow(void* screen, void* panel, const char* elemPath,
@@ -364,12 +393,13 @@ void* Hook_CameraSliderFactoryInvoke(void* capture, void** pPanel, const char** 
     // 6. Bind hover info panel text
     fnBindInfo(screen, slider, "lng_options_gameplay_fov_info", 0);
 
-    // 7. Set initial slider value without triggering a write-back
+    // 7. Set initial slider value without triggering a write-back, and sync changed_option dot
     const auto& cfg = GetSettings();
     float initDeg = (cfg.cameraFovDeg[slot] > 0.0f) ? cfg.cameraFovDeg[slot] : kCameraSlots[slot].sliderDefaultDeg;
     g_ui.suppressSliderCb = true;
     fnSetSliderVal(slider, initDeg / 100.0f);
     g_ui.suppressSliderCb = false;
+    UpdateSliderChangedDot(slot, initDeg);
 
     // 8. Start hidden until user opens "Field of View"
     if (pRowElem && *pRowElem) {
@@ -420,6 +450,9 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
             tabCount, rowCount, fovRowIdx);
 
     g_ui.Reset(screen);
+    SnapshotSavedFovs();
+    ResetOptionsComboUiForScreen(screen);
+    WrapSmartScreenComboTabs(screen, cfg, 1);
 
     // 1. Replace vanilla FOV slider entry with our "Field of View" button,
     //    and spy on the other Gameplay rows so we can hide/show them cleanly when toggling sub-menu.
@@ -465,6 +498,9 @@ void Hook_InfoPanelCopy(void* dstCapture, const void* srcCapture) {
 }
 
 void Hook_OnBack(void* capture) {
+    if (HandleOptionsComboBackPressed(g_ui.currentScreen)) {
+        return;
+    }
     if (g_ui.inFovSubmenu) {
         SetFovSubmenuOpen(false);
         return;
@@ -474,12 +510,16 @@ void Hook_OnBack(void* capture) {
 }
 
 void Hook_OnApply(void* capture) {
+    CloseOptionsComboDropdown(g_ui.currentScreen);
     SaveAllCameraFovsToIni();
+    SnapshotSavedFovs();
+    SyncSlidersFromSettings();
     auto fnOrigApply = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnApply);
     fnOrigApply(capture);
 }
 
 void Hook_OnRestoreDefaults(void* capture) {
+    CloseOptionsComboDropdown(g_ui.currentScreen);
     RestoreAllCamerasToVanilla();
     SyncSlidersFromSettings();
     auto fnOrigRestore = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnRestoreDefaults);

@@ -107,6 +107,50 @@ Localization table in `.srdata` at `exe + 0x1A17098..0x1A170C8`:
 
 ---
 
+## Native `cmui_kernel` Combo & Floating Dropdown Helpers (`dll/menus/options_combo_ui.cpp`)
+
+### Verified Engine UI RVAs
+- `0x000ACEC0` / `0x000AD280`: `InputMgr::GetMouseWheelUp(inputCtx)` (`vtable[8]`) / `GetMouseWheelDown(inputCtx)` (`vtable[9]`) — returns integer wheel ticks for the current frame (used by `ScrollerControl::Update` `0x8E7143`)
+- `0x002A8A10`: `Control::GetFocusNode(control)` (vtable slot `3` `+0x18`; returns embedded `FocusNode*` at `control + 0x60`)
+- `0x0035F670` → `0x00363050`: `ComboValueControl<T>::RefreshDisplay` (vtable slot `21` `+0xA8`; shared by all 30 `ComboValueControl<T>` subclasses with fixed `0x28`-byte `{T, EngineUiString}` vector at `[widget + 0x1D0..+0x1D8]`)
+- `0x00371F40`: `EngineUiString::AssignCStr(engStr, const char*)`
+- `0x003C0C70`: `ComboIndexControl<uint32_t>::SetIndex(widget, int32_t idx)` (primary vtable `0x14BF3C0`, model vtable `0x14BF2A8`; `[+0x1C8]=curIdx`, `[+0x1CC]=count`, `[+0x1D0]=forceFlag`, `[+0x1D8]=CmuiFunc onChanged`)
+- `0x004983F0`: `OptionsVideoScreen::GetResolutionByIndex(screen+0x488, uint32_t outWH[2], videoCfg, uint32_t idx)` (read-only query; active config at `+0x4D8`, initial saved config at `+0x4A8`)
+- `0x008C1850`: `TemplateBuilder::~TemplateBuilder(builder)`
+- `0x008C9800`: `UIElement::AttachChild(parentElem, &uniqueElem)`
+- `0x008CE900`: `UIElement::FindChildById(parentElem, const char* id)`
+- `0x008D0D00` / `0x008D2D70`: `UIElement::GetHeight` (`+0x124`) / `GetWidth` (`+0x120`)
+- `0x008D1260` / `0x008D1280`: `UIElement::IsEnabled` / `IsVisible`
+- `0x008D3610`: `TemplateBuilder::Build(builder, &outUniqueElem)`
+- `0x008D4450`: `UIElement::MarkChildVisualDirty(parentElem)` (propagates `+0x301` `childVisualDirty` up `[elem + 0x28]` parent chain; pair with `[rect + 0x300] = 1` so `RectElement::UpdateVisuals` `0x8FFD40` repaints colour changes immediately)
+- `0x008DECC0`: `FocusNode::SetOnNavigate(focusNode, CmuiFunc* cb)` (`uint8_t(capture, const int32_t* dirX, const int32_t* dirY)` at `[focusNode + 0x58]`; called by `FocusManager::Update` `0x904EB0` before spatial nav — returning `1` consumes directional input with native key-repeat)
+- `0x008DF460` / `0x008E33D0`: `UIElement::SetHeight` / `SetWidth`
+- `0x008DFB60`: `UIElement::SetMargin(elem, int8_t side, float val)` (`0`=top, `1`=bottom, `2`=left, `3`=right at `+0x12C..+0x138`)
+- `0x008E0400`: `Control::SetChangedOptionVisible(control, uint8_t visible)` (toggles `changed_option` diamond on Options / Tuning rows)
+- `0x008E2800`: `UIElement::SetRotationZ(elem, float degrees)` (writes `+0x198`, marks transform dirty)
+- `0x008E4D70`: `BaseComboExtendedControl::Update` (vtable slot `14` `+0x70`; primary vtable has 26 slots `[0..25]`; drives `previous_arrow`/`next_arrow` force-press via `0x8DF0F0` → `SimpleButtonControl::Update` `0x8E55D0` for native 1-step Left/Right with repeat)
+- `0x008E5FF0`: `ButtonControl::Update` (primary vtable `0x14C4160` slot `14`; checks `isFocused` `+0x1D0` and `acceptsCursorClick` `+0x1E4` before dispatching `cursor_click` → `"pressed"` / `Play_ui_confirm`)
+- `0x008EEFA0` / `0x008EF1B0`: `TemplateBuilder::Init(builder, &tplHash)` / `TemplateRef::Init(&outHash, const char* templateId)` (`builder + 0x38/+0x39` = `halign`/`valign`, default `0x0303` stretch; set to `0x0000` for left/top so RefElements do not stretch hitboxes to screen edges, matching `0x3873DC`)
+- `0x008F5DC0`: `InputMgr::GetMouseCursorNormalizedPos(inputCtx, float outNorm[4])` (returns normalized `[0..1]` cursor coords relative to `[screenRoot + 0x2D8]`)
+- `0x008F63E0`: `InputMgr::GetActionAxis(inputCtx, &action, control)` (`float`, calls `inputMgr->vtable[4]`; used by `ScrollerControl` for `scroll_up` / `scroll_down` right-stick scrolling)
+- `0x008F7860` / `0x008F78C0` / `0x008F7900` / `0x008F7A20`: `InputMgr::IsActionHeld` / `IsFocused` / `IsHovered` / `IsActionJustPressed`
+- `0x00901560`: `FocusManager::SetFocus(inputCtx, control)`
+
+### Verified Struct Offsets & Input Action `HashedString`s (`.rdata`)
+- **`UIElement`:** `+0x28` parent `UIElement*`, `+0x38/+0x40` children vector, `+0x2D8` computed layout `float4 (x, y, w, h)` in `1920×1080` UI space, `+0x300` `visualDirty` / `+0x301` `childVisualDirty`, `RectElement +0x310` `uint32_t` packed `0xAABBGGRR` colour (`RectElement::UpdateVisuals` `0x8FFD40` checks `+0x300` before updating the render quad), `TextElement::vtable[7]` (`+0x38`) `SetText(const char*)`.
+- **`ButtonControl`:** `+0x1D0` `isFocused`, `+0x1E4` `acceptsCursorClick` (`uint8_t`, checked in `ButtonControl::Update` `0x8E5FF0`).
+- **`BaseComboExtendedControl`:** `+0x20` `focusPtr*`, `+0x188` `previous_arrow` (`ButtonControl*`), `+0x190` `next_arrow` (`ButtonControl*`), `+0x1B8` `IComboModel*` (`vtable[0]=Next`, `[1]=Prev`, `[2]=GetCurrentIndex`, `[3]=GetOptionCount`).
+- **Action `HashedString`s:** `select` (`0x149AF30`), `back` (`0x147B0B0`), `cursor_click` (`0x1553C70`), `navigate_left` (`0x1553C90`), `navigate_right` (`0x1553CA0`), `navigate_up` (`0x1553CD8`), `navigate_down` (`0x1553CE8`), `scroll_up` (`0x1553CF8`), `scroll_down` (`0x1553D08`).
+- **Shared `AddSmartScreenBoolToggle` Writable `.srdata` Factory Slot:** VTable `0x1A79F48`, Init Guard `0x1A79F68`, Orig Invoke `0x4DE8A0` → `0x4DEFC0`, Orig Move `0x4DE7C0`, Orig Destroy `0x4DE7D0`.
+- **Shared `BaseSliderExtendedControl` Track-Callback Writable `.srdata` Slot (`0x8B9C68`):** VTable `0x1B03F28`, Init Guard `0x1B03F48`, Orig Invoke `0x8ADF50`, Orig Copy/Move `0x1D9970`, Orig Destroy `0x7D8B0`. `copy()` fires once per constructed slider with `srcCapture[0] = BaseSliderExtendedControl*` (after `previous_arrow` `+0x188` and `next_arrow` `+0x190` are attached).
+- **Shared `BaseComboExtendedControl` Arrow `onClick` Writable `.srdata` Slots (`0x8B80D6..0x8B8190`):** Prev VTable `0x1B044F0` / Guard `0x1B04510` (orig `0x8ADFF0` → `0x8C2C90`), Next VTable `0x1B04518` / Guard `0x1B04538` (orig `0x8AE350` → `0x8C2E00`). `SimpleButtonControl` repeat timer at `[arrow + 0x228]` (`+0x00` `initialDelay`, `+0x10` `elapsedHeld`).
+- **`OptionsVideoScreen` `ComboIndexControl<uint32_t>` Tables (read-only):** `+0x3B8` Display Device (`1..N`), `+0x3C8` Resolution (`0x4983F0`), `+0x3F0` Graphics Preset (`[+0x5A8..+0x5B0]`, stride `0x590`, `isCustom` byte at `+0x970`), `+0x3E0`→`[+0x5C8]`, `+0x3E8`→`[+0x5E8]`, `+0x3F8..+0x480` (step `8`) → `[+0x608..+0x828]` (step `0x20`, stride `0x40`, qword `+0x00` = `lng_*` key).
+- **`OptionsAudioScreen` (`0x480C20`) Writable `.srdata` Slots:** `OnApply` (`0x1A773B8` / `0x1A773D8`, orig `0x47A780`), `OnBack` (`0x1A773E0` / `0x1A77400`, orig `0x47A860`), `OnRestoreDefaults` (`0x1A77408` / `0x1A77428`, orig `0x47A870`), `InfoPanelFn` (`0x1A77458` / `0x1A77478`, orig `0x47A7B0`). `Music Track` uses `ComboValueControl<uint32_t>` populated from `[screen + 0x3E0]`.
+- **`EditDeviceScreen` (`0x48A770`, Options → Controls → Edit Device) Writable `.srdata` Slots:** `OnApply` (`0x1A776D8` / `0x1A776F8`, orig `0x4823D0`), `OnBack` (`0x1A77700` / `0x1A77720`, orig `0x482150`), `InfoPanelFn` (`0x1A77778` / `0x1A77798`, orig `0x4822D0`), FFB BoolToggle (`0x1A77A20` / `0x1A77A40`, orig invoke `0x482440` → `0x4852B0`, move `0x482430`, destroy `0x47A790`).
+- **Reusable Native Templates (`ui_templates.erp`):** `season_reward_level_pill` (single `block_colour.tga` `RectElement`, zero children/animations), `smart_button_990x48` (native Options row button with `row_unhighlight` / `row_highlight` / `roboto_22` `label`).
+
+---
+
 ## Startup Flow (`BootFlow` & Intro Screens)
 - **`BootFlow` State Machine (`0x608000` `OnEnterState`, `0x608C50` `Update`, `0x6079D0` `SetState`, state byte at `[bootFlow + 0x30]`):**
   - `2` `Screen_PublisherLogo` → `3` `Screen_DeveloperLogo` (`VideoScreen`, `codemasters_splash_screen` / `cm_logo.video`) → `4` `Screen_LegalScreen` (`LegalScreen`) → `5` `Screen_AntiEpileptic` (`AntiEpilepticScreen`) → `6` `Screen_PressStart` (`SplashScreen`, updated in `0x60A060`) → `11`/`12` `WaitLogin`/`WaitLoadProfile` → `14` `ProfileLoaded` → `15` `InitOnlineServices` ("Connecting to online servers") → `18` `EnterFrontend`.

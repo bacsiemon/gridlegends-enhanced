@@ -3,6 +3,7 @@
 #include "core/logger.h"
 #include "menus/gameplay_fov_menu.h"
 #include "menus/intro_skip.h"
+#include "menus/options_combo_ui.h"
 #include "menus/video_options_menu.h"
 
 #include <algorithm>
@@ -292,6 +293,7 @@ void StartModWorker(HMODULE selfModule) {
         LogInfo("GridLegends.exe base=0x%llX", static_cast<unsigned long long>(exeBase));
 
         LoadSettingsFromIni();
+        InitOptionsComboUi(exeBase);
         InstallSkipIntroHooks(exeBase);
         InstallGameplayFovMenuHooks(exeBase);
         InstallVideoOptionsMenuHooks(exeBase);
