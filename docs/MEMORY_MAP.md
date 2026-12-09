@@ -147,7 +147,18 @@ Localization table in `.srdata` at `exe + 0x1A17098..0x1A170C8`:
 - **`OptionsVideoScreen` `ComboIndexControl<uint32_t>` Tables (read-only):** `+0x3B8` Display Device (`1..N`), `+0x3C8` Resolution (`0x4983F0`), `+0x3F0` Graphics Preset (`[+0x5A8..+0x5B0]`, stride `0x590`, `isCustom` byte at `+0x970`), `+0x3E0`→`[+0x5C8]`, `+0x3E8`→`[+0x5E8]`, `+0x3F8..+0x480` (step `8`) → `[+0x608..+0x828]` (step `0x20`, stride `0x40`, qword `+0x00` = `lng_*` key).
 - **`OptionsAudioScreen` (`0x480C20`) Writable `.srdata` Slots:** `OnApply` (`0x1A773B8` / `0x1A773D8`, orig `0x47A780`), `OnBack` (`0x1A773E0` / `0x1A77400`, orig `0x47A860`), `OnRestoreDefaults` (`0x1A77408` / `0x1A77428`, orig `0x47A870`), `InfoPanelFn` (`0x1A77458` / `0x1A77478`, orig `0x47A7B0`). `Music Track` uses `ComboValueControl<uint32_t>` populated from `[screen + 0x3E0]`.
 - **`EditDeviceScreen` (`0x48A770`, Options → Controls → Edit Device) Writable `.srdata` Slots:** `OnApply` (`0x1A776D8` / `0x1A776F8`, orig `0x4823D0`), `OnBack` (`0x1A77700` / `0x1A77720`, orig `0x482150`), `InfoPanelFn` (`0x1A77778` / `0x1A77798`, orig `0x4822D0`), FFB BoolToggle (`0x1A77A20` / `0x1A77A40`, orig invoke `0x482440` → `0x4852B0`, move `0x482430`, destroy `0x47A790`).
-- **Reusable Native Templates (`ui_templates.erp`):** `season_reward_level_pill` (single `block_colour.tga` `RectElement`, zero children/animations), `smart_button_990x48` (native Options row button with `row_unhighlight` / `row_highlight` / `roboto_22` `label`).
+- **Reusable Native Templates (`ui_templates.erp`):** `season_reward_level_pill` (single `block_colour.tga` `RectElement`, zero children/animations), `smart_button` (`422×48` native menu list button with blur + `smart_pill_bg_420x48_highlight.tif` + `roboto_22` `label`), `smart_button_990x48` (native Options row button with `row_unhighlight` / `row_highlight` / `roboto_22` `label`).
+
+---
+
+## Native Main Menu Options Tab (`FrontendTabOptionsScreen` / `frontend_tab_options.uitemplate`)
+- **Creator & Constructor:** `0x0064A190` (allocates `0x5E0` bytes) → `0x00476DA0` (`FrontendTabOptionsScreen` ctor, primary vtable `0x014E1340`, `Update` `0x00477E50`, `dtor` `0x00476FB0`).
+- **Init & Button Setup:** `0x00477340` (`Init`) calls `0x00477960` (`AddOptionButton`, switch jump table at `0x00477D44`) for all 8 tiles (`gameplay_panel`, `controls_panel`, `video_panel`, `audio_panel`, `legal_panel`, `credits_panel`, `ea_account_panel`, `save_management_panel`), saves the first button to **`[screen + 0x590]`**, calls `0x00477000` (`SetupBackPrompt`), and then passes `[screen + 0x590]` to `0x00410B10` (`SetInitialFocus`).
+- **Result Enum (`[screen + 0x268]`, string table `0x01A1B120`) & Original Click RVAs:**
+  - `0` `ConfigureGameplay` (`0x00410EC0`), `1` `ConfigureControls` (`0x00416C60`), `2` `ConfigureVideo` (`0x00476C40`), `3` `ConfigureAudio` (`0x00476CD0`), `4` `ViewLegal` (`0x00476D10`), `5` `ViewCredits` (`0x00476D50`), `6` `ViewPrivacyAndEULA` (`0x00476C00`), `7` `SaveManagement` (`0x00476C90`), `8` `Back` (`0x00476D90` → `0x00476F00`).
+- **Writable `.srdata` Hook Slot (`SetupBackPrompt` `CmuiFunc` in `0x00477000`):**
+  - VTable `0x01A77130`, Init Guard `0x01A77150`, Orig Invoke `0x00476D90`, Orig Copy/Move `0x001D9970`, Orig Destroy `0x0007D8B0`.
+  - Intercepting `move` captures `FrontendTabOptionsScreen*` right after the 8 grid tiles are built and right before `[screen + 0x590]` is passed to `SetInitialFocus` (`0x00410B10`), allowing `dll/menus/main_menu_options_list.cpp` to hide/disable the 8 tiles, instantiate 8 native `smart_button` list rows (`422×48` at `x=110, y=208`, step `50`), and redirect `[screen + 0x590]` to the initial list button.
 
 ---
 
@@ -163,6 +174,7 @@ Localization table in `.srdata` at `exe + 0x1A17098..0x1A170C8`:
 - Global `AudioSystem*` pointer in `.srdata`: **`0x01A15550`** (primary vtable **`0x014905C8`**).
 - `AudioSystem::GetState()` = `0x00157510` (reads `int32_t` at `[audio + 0x800]`).
 - `AudioSystem::QueueState(audio, state)` = `0x00154390`; `AudioSystem::ProcessPendingStateQueue(audio)` = `0x00155F40`; `AudioSystem::SetState(audio, state)` = `0x0015D100`.
+- **Direct Wwise UI Event Posting (`0x00622E83..0x00622EB6`):** `AudioSystem::vtable[31]` (`+0xF8` = `0x00157E90`) returns `SoundEmitter*` at **`[audio + 0x5E0]`**; default `AkGameObjectID` (`uint32_t`) lives at **`exe + 0x01B049F4`**. Calling `emitter->vtable[3]` (`+0x18`) as `PostEvent(emitter, eventName, 0, 0, 0, 0, 0, defaultObjId)` posts any loaded Wwise UI event (e.g. `"Play_ui_navigation_mainMenu_cursor"`).
 - Key state IDs (`[audio + 0x7F8]` bank group map & `audio/bank_memory_map.xml`):
   - `1` = `Set_State__boot` (`bankGroup 1`: `boot_media.bnk`, `boot_structures.bnk`, `external_sources.bnk`).
   - `2` = `Set_State__splash` (`bankGroup 2`: `FE` banks including `structures_persistent.bnk`, `music_persistent.bnk`, `music_fe.bnk`, `ui.bnk`, `ui_fe.bnk`). Event exists in `boot_structures.bnk`.

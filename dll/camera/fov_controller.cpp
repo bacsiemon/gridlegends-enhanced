@@ -3,6 +3,7 @@
 #include "core/logger.h"
 #include "menus/gameplay_fov_menu.h"
 #include "menus/intro_skip.h"
+#include "menus/main_menu_options_list.h"
 #include "menus/options_combo_ui.h"
 #include "menus/video_options_menu.h"
 
@@ -297,6 +298,7 @@ void StartModWorker(HMODULE selfModule) {
         InstallSkipIntroHooks(exeBase);
         InstallGameplayFovMenuHooks(exeBase);
         InstallVideoOptionsMenuHooks(exeBase);
+        InstallMainMenuOptionsListHooks(exeBase);
 
         g_workerThread = std::thread(WorkerLoop, exeBase);
     });
