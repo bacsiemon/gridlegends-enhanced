@@ -216,3 +216,28 @@ All 11 share `move = 0x26B270`, `destroy = 0x26B4D0`, `copy = nullptr`:
 | `game_hud_screen_demolition_derby` | `0x1A63EE0` | `0x1A63F00` | `0x26B2C0` |
 | `game_hud_screen_endurance_new` | `0x1A63F08` | `0x1A63F28` | `0x26B420` |
 | `game_hud_screen_test_drive` | `0x1A8F9E0` | `0x1A8FA00` | `0x677AE0` |
+
+---
+
+## Sponsor & Objective Systems (`dll/fixes/sponsor_progress_fix.cpp`)
+- **Global App & ServiceRegistry Pointer Chain (`.srdata` `0x01A57298` via `0x00086C90`, live-verified):**
+  - `appRoot = [exe + 0x01A57298]` → `gameServices = [appRoot + 0x98]` (vtable `0x014F5C08`).
+  - `ObjectiveSystem*` is directly at `[gameServices + 0x1A8]` (`0x6816BE`) and both `PlayerSponsorSystem*` and `ObjectiveSystem*` are registered in `serviceReg = *([gameServices + 0x68])` (`std::unordered_map` list sentinel at `[serviceReg + 0x48]`, node `+0x00` next, `+0x18` service ptr; `ServiceRegistry::Find` = `0xD7CC90`).
+- **`PlayerSponsorSystem`** (primary vtable `0x014B4EF0`, `ISaveData` at `+0x18` vtable `0x014B5048` [15 slots `[0..14]`: `[2]` `Load` `0x300A00`, `[3]` `PostLoad` `0x301D70`, `[5]` `CheckEntitlementRevoked` `0x3018F0`, `[6]` `HandleEntitlementRevoked` `0x301D40`]):
+  - `+0xA8`: `ObjectiveSystem*`
+  - `+0xC8`: `LocalPlayer*` (`uint16_t playerId` at `+0x1C0`)
+  - `+0x500`: `uint32_t m_activeSponsorId`
+  - Helpers: `FindSponsor(this, id)` = `0x00301230` (returns sponsor with `uint32_t* objIds` at `+0x80`, `int32_t count` at `+0x90`), `SetSponsorObjectivesActive(this, id, &playerId, bool)` = `0x00301E90`.
+- **`ObjectiveSystem`** (primary vtable `0x014B3AE0`, `ISaveData` at `+0x18` vtable `0x014B3C38` [15 slots `[0..14]`: `[2]` `Load` `0x2E5DB0`, `[3]` `PostLoad` `0x2E8100`, `[5]` `CheckEntitlementRevoked` `0x2E6D20`, `[6]` `HandleEntitlementRevoked` `0x2E7DC0`]):
+  - `+0x250` / `+0x260`: `PlayerObjectivesEntry` array (stride `0x70B0`; `+0x10`/`+0x20` = `{ uint32_t id; ObjectiveBase* obj; }` array, stride `0x10`).
+  - `OnEventPlayer` = `0x002E8C40` (guards states `{2, 3, 4}` at `0x002E8E94`, leaving `m_state == 1` exposed before post-race `CommitCompleted` `0x002E6E40`).
+- **`SponsorObjective`** (`ObjectiveBase` → `ManuallyActivatedObjective` → `SponsorObjective`, vtable `0x014B3ED8` [13 slots: `[0]` dtor, `[5]` `CheckEntitlementRevoked`, `[6]` `HandleEntitlementRevoked` `0x002D6BA0`, `[9]` `OnEvent` `0x002EC0C0`]):
+  - `+0x18` `uint32_t id`, `+0x1C` `uint8_t m_state`, `+0x20` `uint8_t m_bEntitlementHandled`, `+0x50` `uint64_t m_resetEventsMask`, `+0xC0`/`+0xD0` components array, `+0x1E0` `uint8_t m_bIsActive` (unserialized).
+- **Component VTables (28 slots `[0..27]`):** `RepeatComponent` (`0x014B1B40`, `+0xD8` `GetTotalProgress`), `HitTotalRequirement` (`0x014AF7A8`, `+0x98` `CalcBaseline`). Component offsets: `+0x18` `m_selfProgress`, `+0x24` `m_totalProgress`, `+0x30`/`+0x40` children.
+
+### Writable `.srdata` Sponsor-Switch Slots (`SponsorProgressFix`)
+| Hook Purpose | VTable RVA | Init Guard RVA | Orig Invoke RVA | Orig Copy / Move / Destroy RVAs |
+|---|---|---|---|---|
+| `PlayerSponsorsScreen` Select button (`capture[0]` = `PlayerSponsorsScreen*` → `0x4B2790`) | `0x1A78B70` | `0x1A78B90` | `0x4B1220` | `0x1D9970` / `0x1D9970` / `0x07D8B0` |
+| `PlayerSponsorsScreen` Sponsor tile click (`[capture[0]+0x18]` = `PlayerSponsorsScreen*` → `0x4B2790`) | `0x1A78C10` | `0x1A78C30` | `0x4B11B0` | `0x1D9970` / `0x1D9970` / `0x07D8B0` |
+- **`PlayerSponsorsScreen` Offsets:** `+0x328` `uint32_t activeSponsorId`, `+0x330` `selectedSponsorKey` (25-byte POD `[0x00..0x13] + [0x18]`), `+0x350` `activeSponsorKey`, `+0x390` `flags` (bit `0` commits `SetActiveSponsor` `0x300720` in `0x4B1E50`).

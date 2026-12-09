@@ -40,6 +40,9 @@ set(GL_MOD_SOURCES
     # Camera & FOV
     dll/camera/fov_controller.cpp
 
+    # Gameplay bug fixes
+    dll/fixes/sponsor_progress_fix.cpp
+
     # HUD motion
     dll/hud/hud_motion.cpp
 

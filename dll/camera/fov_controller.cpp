@@ -1,6 +1,7 @@
 #include "camera/fov_controller.h"
 #include "config/settings.h"
 #include "core/logger.h"
+#include "fixes/sponsor_progress_fix.h"
 #include "hud/hud_motion.h"
 #include "menus/gameplay_fov_menu.h"
 #include "menus/intro_skip.h"
@@ -253,6 +254,7 @@ void WorkerLoop(uintptr_t exeBase) {
     int32_t lastWrittenDeg = -1;
 
     while (!g_stopFlag.load(std::memory_order_relaxed)) {
+        PollAttachSponsorFixSystems();
         ApplyActiveCameraFov(exeBase, lastCamPtr, lastSlot, lastWrittenDeg);
         Sleep(static_cast<DWORD>(GetSettings().pollIntervalMs));
     }
@@ -297,6 +299,7 @@ void StartModWorker(HMODULE selfModule) {
         LoadSettingsFromIni();
         InitOptionsComboUi(exeBase);
         InstallSkipIntroHooks(exeBase);
+        InstallSponsorProgressFixHooks(exeBase);
         InstallGameplayFovMenuHooks(exeBase);
         InstallVideoOptionsMenuHooks(exeBase);
         InstallMainMenuOptionsListHooks(exeBase);

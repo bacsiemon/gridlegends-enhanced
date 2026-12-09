@@ -96,6 +96,8 @@ bool WriteDefaultIniIfMissing() {
         "[General]\n"
         "Enabled = true\n"
         "SkipIntro = false\n"
+        "FixSponsorProgress = true\n"
+        "KeepSponsorProgressOnSwitch = true\n"
         "LogVerbose = true\n"
         "PollIntervalMs = 8\n\n"
         "[CameraFOV]\n"
@@ -151,6 +153,8 @@ bool LoadSettingsFromIni() {
         if (section == "General") {
             if (key == "Enabled") parsed.enabled = ParseBool(val, parsed.enabled);
             else if (key == "SkipIntro") parsed.skipIntro = ParseBool(val, parsed.skipIntro);
+            else if (key == "FixSponsorProgress") parsed.fixSponsorProgress = ParseBool(val, parsed.fixSponsorProgress);
+            else if (key == "KeepSponsorProgressOnSwitch") parsed.keepSponsorProgressOnSwitch = ParseBool(val, parsed.keepSponsorProgressOnSwitch);
             else if (key == "LogVerbose") parsed.logVerbose = ParseBool(val, parsed.logVerbose);
             else if (key == "PollIntervalMs") parsed.pollIntervalMs = ParseInt(val, parsed.pollIntervalMs);
         } else if (section == "CameraFOV") {
@@ -175,9 +179,11 @@ bool LoadSettingsFromIni() {
     parsed.pollIntervalMs = std::clamp(parsed.pollIntervalMs, 1, 100);
     g_settings = parsed;
     LogInfo(
-        "Loaded settings: enabled=%d skipIntro=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f)",
+        "Loaded settings: enabled=%d skipIntro=%d fixSponsorProgress=%d keepSponsorProgressOnSwitch=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f)",
         g_settings.enabled ? 1 : 0,
         g_settings.skipIntro ? 1 : 0,
+        g_settings.fixSponsorProgress ? 1 : 0,
+        g_settings.keepSponsorProgressOnSwitch ? 1 : 0,
         g_settings.cameraFovDeg[CAM_BUMPER],
         g_settings.cameraFovDeg[CAM_BONNET],
         g_settings.cameraFovDeg[CAM_DASH],

@@ -71,6 +71,8 @@ struct ModSettings {
     // [General]
     bool enabled = true;
     bool skipIntro = false;
+    bool fixSponsorProgress = true;
+    bool keepSponsorProgressOnSwitch = true;
     bool logVerbose = true;
     int pollIntervalMs = 8;
 

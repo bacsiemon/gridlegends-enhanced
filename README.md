@@ -12,6 +12,7 @@ A drop-in quality-of-life mod for **GRID Legends** (PC). Everything runs in memo
   - Multi-option settings (including 2-option non-boolean choices, scrollable Resolution / Music Track lists, and all Video Advanced settings) open a native floating dropdown combo box with automatic upward flipping, keyboard/gamepad hold-repeat navigation, native hover audio, and Esc/B dismissal.
   - Sliders hide cluttered `< >` arrows while preserving full keyboard, controller, and mouse drag support.
 - **Simple Main Menu Options List**: Replaces the main menu **Options** tab's 4×2 tile grid with a clean vertical list using native menu buttons, while restoring focus to the last-opened category when returning from a sub-screen.
+- **Sponsor Progress Bug Fixes & Keep Progress on Switch** (`FixSponsorProgress = true`, `KeepSponsorProgressOnSwitch = true` in `gridlegends_enhanced.ini`): Prevents mid-race completed sponsor objectives from being wiped on race restart/exit before post-race commit, refreshes stale `RepeatComponent` (`0/3`) progress on save load, self-heals inactive sponsor objective tracking desyncs, fixes entitlement-revoked cleanup and `HitTotalRequirement` baseline drift, and preserves incomplete objective progress (skipping the reset confirmation popup) when switching sponsors.
 - **Native UI Integration**: Full controller, keyboard, and mouse support, working Restore Defaults, and automatic settings persistence in `gridlegends_enhanced.ini`.
 
 ## Installation
