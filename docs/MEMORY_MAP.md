@@ -128,6 +128,9 @@ Localization table in `.srdata` at `exe + 0x1A17098..0x1A170C8`:
 - `0x008DFB60`: `UIElement::SetMargin(elem, int8_t side, float val)` (`0`=top, `1`=bottom, `2`=left, `3`=right at `+0x12C..+0x138`)
 - `0x008E0400`: `Control::SetChangedOptionVisible(control, uint8_t visible)` (toggles `changed_option` diamond on Options / Tuning rows)
 - `0x008E2800`: `UIElement::SetRotationZ(elem, float degrees)` (writes `+0x198`, marks transform dirty)
+- `0x008D4530`: `UIElement::MarkTransformDirty(elem)` (propagates `+0x307` `childTransformDirty` up `[elem + 0x28]` parent chain while `[elem + 0x268] != 0`)
+- `0x008E25A0` / `0x008E2660` / `0x008E2730` / `0x008E2A70` / `0x008E2B40`: `UIElement::SetPerspectiveEnabled` (`+0x1B0`, enables true 3D perspective projection in `0x900280`), `SetRotationX` (`+0x190`), `SetRotationY` (`+0x194`), `SetSkewX` (`+0x1A0`), `SetSkewY` (`+0x1A4`).
+- `0x008D95B0` → `0x00900280`: `UIElement::RecalculateTransform` / `BuildTransformMatrix` — transform block at `[elem + 0x170..+0x1B0]`: `+0x170` scale (`float2`), `+0x180` pivot (`float2`), `+0x190` rotation (`float3` deg), `+0x1A0` skew (`float2` deg), `+0x1B0` 3D perspective flag (`uint8_t`); layout alignment bytes at `+0x128` (H) / `+0x129` (V), margins at `+0x12C..+0x138`, transform dirty flags at `+0x240` (bit 2 `0x04`) / `+0x306` (self) / `+0x307` (child).
 - `0x008E4D70`: `BaseComboExtendedControl::Update` (vtable slot `14` `+0x70`; primary vtable has 26 slots `[0..25]`; drives `previous_arrow`/`next_arrow` force-press via `0x8DF0F0` → `SimpleButtonControl::Update` `0x8E55D0` for native 1-step Left/Right with repeat)
 - `0x008E5FF0`: `ButtonControl::Update` (primary vtable `0x14C4160` slot `14`; checks `isFocused` `+0x1D0` and `acceptsCursorClick` `+0x1E4` before dispatching `cursor_click` → `"pressed"` / `Play_ui_confirm`)
 - `0x008EEFA0` / `0x008EF1B0`: `TemplateBuilder::Init(builder, &tplHash)` / `TemplateRef::Init(&outHash, const char* templateId)` (`builder + 0x38/+0x39` = `halign`/`valign`, default `0x0303` stretch; set to `0x0000` for left/top so RefElements do not stretch hitboxes to screen edges, matching `0x3873DC`)
@@ -187,3 +190,29 @@ Localization table in `.srdata` at `exe + 0x1A17098..0x1A170C8`:
 | `AntiEpilepticScreen` (`warning`) | `0x1A8D6E0` | `0x1A8D700` | `0x603BE0` | `0x26B270` / `0x26B4D0` |
 | `LegalScreen` (`legal_screen`) | `0x1A8D708` | `0x1A8D728` | `0x603EA0` | `0x26B270` / `0x26B4D0` |
 | `SplashScreen` (`splash_screen`) | `0x1A8D730` | `0x1A8D750` | `0x603C90` | `0x26B270` / `0x26B4D0` |
+
+---
+
+## In-Race HUD Screens & HUD Motion (`dll/hud/hud_motion.cpp`)
+- **Primary `HudScreen` VTable:** 48 slots (`[0..47]`, `0x180` bytes; secondary interface vtable starts at `[48]`). Slot `1` (`+0x08`) = `dtor`, slot `10` (`+0x50`) = `GetRootElement` (`0x293B90`), slot `14` (`+0x70`) = shared `GameHudScreenBase::Update(screen, float dt)` (`0x443110`).
+- **HUD Template Tree (`ui_templates.erp`):** All 10 active `game_hud_screen_*.uitemplate` layouts share root `NullElement` `visibility_control` (`1920×1080`, `left/top`, default `pivot=(0.5,0.5)` at `(960,540)`). `dll/hud/hud_motion.cpp` animates `visibility_control` as one unified plane (avoiding per-child pivot mismatches between left/right/center widgets) and sets `cmui_kernel`'s native `ignoreParentLayoutAndTransform` byte (`[elem + 0x158] = 1`, checked at `0x8D9643`, `0x8D990F`, `0x8D9959`, `0x8D99D3`) on `vehicle_icons_section`, `blocked_controls`, and `ftue_prompt` so 3D world-space car tags stay anchored to the screen root with an identity parent matrix.
+- **UIElement Thread Safety & Distortion-Free Constraint:** `UIElement::Render` (`0x8C9D60`), `UpdateTransform` (`0x8D8E40`), and `RecalculateTransform` (`0x8D95B0`) lock `[elem + 0x2A0]` via `0x906640` (`EnterCriticalSection`) / `0x906950` (`LeaveCriticalSection`). `perspective = 1` (`0x900825`, unused by all 850 game templates) injects a projective matrix with `z_ndc ≈ 0.9992` causing random D3D12 depth/glyph-cull (`0x8CE340`) dropouts, and `skewX/Y` (`+0x1A0/+0x1A4`, `0x9003B2`) has no 16:9 aspect compensation and visibly distorts text/circles. Updating ONLY translation (`margins`) and uniform `scaleX = scaleY` around `pivot=(0.5, 0.5)` on `visibility_control` keeps every vertex strictly at `z = 0, w = 1` with zero distortion.
+- **Camera Pose Source:** Active `NeCamera` (`[[exe + 0x24051B0] + 0xE0]`) holds the final post-modifier world position `float4` at **`+0x140`** and unit orientation quaternion `float4 (qx, qy, qz, qw)` at **`+0x150`** (written in `NeCamera::UpdateFrame` `0xCD7F25..0xCD7F54` from `0xCB313E`/`0xCB31D6`; row-major basis: Row 0 = Right, Row 1 = Up, Row 2 = Forward/Back).
+- **`OptionsGameplayScreen` Tab Table (`0x1A1ACF8`, `0x4750E7..0x475278`) & Apply Prompt:** Tab `0` = `lng_options_gameplay`, Tab `1` = `lng_options_difficulty`, **Tab `2` = `lng_options_osd`** (always present in frontend and in-race pause menus), Tab `3` = `lng_options_online` (frontend only). Hover info panel elements stored at `[screen + 0x8A0]` (`options_info_panel`) and `[screen + 0x8A8]` (`info_label`, `TextElement::vtable[7]` `SetText`). Vanilla bottom-bar **Apply** prompt widget lives at **`[screen + 0x1140]`**, toggled via `0x8DEDF0(applyPrompt, visible)` based on `HasUnsavedChanges` (`0x472180`).
+
+### Writable `.srdata` Hook Slots (All 11 HUD Screen Factories)
+All 11 share `move = 0x26B270`, `destroy = 0x26B4D0`, `copy = nullptr`:
+
+| Screen Template | VTable RVA | Init Guard RVA | Orig Invoke RVA |
+|---|---|---|---|
+| `game_hud_screen_dlc3` | `0x1A63DA0` | `0x1A63DC0` | `0x26B370` |
+| `game_hud_screen_race` (primary) | `0x1A63DC8` | `0x1A63DE8` | `0x26B5B0` |
+| `game_hud_screen_time_attack` | `0x1A63DF0` | `0x1A63E10` | `0x26B930` |
+| `game_hud_screen_time_trial` | `0x1A63E18` | `0x1A63E38` | `0x26B500` |
+| `game_hud_screen_drift` | `0x1A63E40` | `0x1A63E60` | `0x26B870` |
+| `game_hud_screen_race` (variant) | `0x1A63E68` | `0x1A63E88` | `0x26B7C0` |
+| `game_hud_screen_cross_discipline` | `0x1A63E90` | `0x1A63EB0` | `0x26B710` |
+| `game_hud_screen_elimination` | `0x1A63EB8` | `0x1A63ED8` | `0x26B660` |
+| `game_hud_screen_demolition_derby` | `0x1A63EE0` | `0x1A63F00` | `0x26B2C0` |
+| `game_hud_screen_endurance_new` | `0x1A63F08` | `0x1A63F28` | `0x26B420` |
+| `game_hud_screen_test_drive` | `0x1A8F9E0` | `0x1A8FA00` | `0x677AE0` |

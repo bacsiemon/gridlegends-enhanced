@@ -5,6 +5,7 @@ A drop-in quality-of-life mod for **GRID Legends** (PC). Everything runs in memo
 ## Features
 
 - **Per-Camera Field of View** (`Options → Gameplay → Field of View`): Set an independent FOV (`30–120`) for every driving camera—Bumper, Bonnet, Dash, Pillar, Cockpit, Near Chase, and Far Chase—while preserving dynamic speed FOV.
+- **Dynamic HUD Motion & Speed Zoom** (`Options → Gameplay → On-Screen Display → HUD Motion`): Adds smooth 2D + subtle 3D HUD motion and GRID 2-style gradual speed-based HUD zoom-out, with 4 independent `0–100` sliders (**2D Horizontal**, **2D Vertical**, **3D Motion**, and **Speed Zoom Out**) while keeping 3D world-space car driver tags locked onto vehicles.
 - **Skip Intro** (`Options → Video → Basic → Skip Intro`): Skip startup logos, warnings, and the initial title screen to jump straight to connecting online (story/career cutscenes are unaffected).
 - **Modern Native Options Controls** (Gameplay, Video Basic & Advanced, Audio, Controls):
   - True boolean settings (`Disabled / Enabled`, `Off / On`) use a sleek native Switch + Label right-aligned on the row.
@@ -17,7 +18,7 @@ A drop-in quality-of-life mod for **GRID Legends** (PC). Everything runs in memo
 
 1. Download `d3d12.dll` from the [Releases](https://github.com/bacsiemon/gridlegends-enhanced/releases) page.
 2. Place `d3d12.dll` in your GRID Legends folder (next to `GridLegends.exe`).
-3. Launch the game and adjust settings in **Options → Gameplay → Field of View** and **Options → Video → Basic**.
+3. Launch the game and adjust settings in **Options → Gameplay → Field of View**, **Options → Gameplay → On-Screen Display → HUD Motion**, and **Options → Video → Basic**.
 
 **Uninstall:** Delete `d3d12.dll` (and optionally `gridlegends_enhanced.ini` and `gridlegends_enhanced.log`) from your game folder.
 

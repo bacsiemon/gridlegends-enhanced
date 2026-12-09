@@ -40,6 +40,9 @@ set(GL_MOD_SOURCES
     # Camera & FOV
     dll/camera/fov_controller.cpp
 
+    # HUD motion
+    dll/hud/hud_motion.cpp
+
     # Native menus & boot flow
     dll/menus/options_combo_ui.cpp
     dll/menus/gameplay_fov_menu.cpp

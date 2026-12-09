@@ -52,6 +52,10 @@ float SanitizeFovDeg(float v) {
     return std::clamp(v, kFovMinDeg, kFovMaxDeg);
 }
 
+float SanitizeHudMotion(float v) {
+    return std::clamp(v, kHudMotionMin, kHudMotionMax);
+}
+
 } // namespace
 
 ModSettings& GetSettings() {
@@ -102,7 +106,13 @@ bool WriteDefaultIniIfMissing() {
         "Pillar = 0\n"
         "Cockpit = 0\n"
         "NearChase = 0\n"
-        "FarChase = 0\n";
+        "FarChase = 0\n\n"
+        "[HUD]\n"
+        "; HUD motion intensities (0 to 100, step 5). Set all to 0 to disable.\n"
+        "Motion2DHorizontal = 50\n"
+        "Motion2DVertical = 50\n"
+        "Motion3D = 50\n"
+        "SpeedZoomOut = 50\n";
 
     std::fputs(kDefaultIni, f);
     std::fclose(f);
@@ -153,13 +163,19 @@ bool LoadSettingsFromIni() {
             if (key == "Dashboard" && parsed.cameraFovDeg[CAM_DASH] == 0.0f) parsed.cameraFovDeg[CAM_DASH] = SanitizeFovDeg(ParseFloat(val, 0.0f));
             else if (key == "ChaseNear" && parsed.cameraFovDeg[CAM_CHASE_NEAR] == 0.0f) parsed.cameraFovDeg[CAM_CHASE_NEAR] = SanitizeFovDeg(ParseFloat(val, 0.0f));
             else if (key == "ChaseFar" && parsed.cameraFovDeg[CAM_CHASE_FAR] == 0.0f) parsed.cameraFovDeg[CAM_CHASE_FAR] = SanitizeFovDeg(ParseFloat(val, 0.0f));
+        } else if (section == "HUD") {
+            for (int i = 0; i < HUD_MOTION_COUNT; ++i) {
+                if (key == kHudMotionSlots[i].iniKey) {
+                    parsed.hudMotion[i] = SanitizeHudMotion(ParseFloat(val, kHudMotionSlots[i].defaultVal));
+                }
+            }
         }
     }
 
     parsed.pollIntervalMs = std::clamp(parsed.pollIntervalMs, 1, 100);
     g_settings = parsed;
     LogInfo(
-        "Loaded settings: enabled=%d skipIntro=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f",
+        "Loaded settings: enabled=%d skipIntro=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f)",
         g_settings.enabled ? 1 : 0,
         g_settings.skipIntro ? 1 : 0,
         g_settings.cameraFovDeg[CAM_BUMPER],
@@ -168,7 +184,11 @@ bool LoadSettingsFromIni() {
         g_settings.cameraFovDeg[CAM_PILLAR],
         g_settings.cameraFovDeg[CAM_COCKPIT],
         g_settings.cameraFovDeg[CAM_CHASE_NEAR],
-        g_settings.cameraFovDeg[CAM_CHASE_FAR]
+        g_settings.cameraFovDeg[CAM_CHASE_FAR],
+        g_settings.hudMotion[HUD_MOTION_2D_HORIZONTAL],
+        g_settings.hudMotion[HUD_MOTION_2D_VERTICAL],
+        g_settings.hudMotion[HUD_MOTION_3D],
+        g_settings.hudMotion[HUD_MOTION_SPEED_ZOOM]
     );
     return true;
 }
@@ -192,6 +212,27 @@ bool SaveAllCameraFovsToIni() {
     const auto& cfg = GetSettings();
     for (int i = 0; i < CAM_COUNT; ++i) {
         if (!SaveCameraFovToIni(i, cfg.cameraFovDeg[i])) {
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+bool SaveHudMotionToIni(int slot, float val) {
+    if (slot < 0 || slot >= HUD_MOTION_COUNT) return false;
+    wchar_t wKey[48]{};
+    MultiByteToWideChar(CP_UTF8, 0, kHudMotionSlots[slot].iniKey, -1, wKey, 48);
+    wchar_t wVal[32]{};
+    std::swprintf(wVal, 32, L"%.0f", SanitizeHudMotion(val));
+    const std::wstring path = GetIniFilePath();
+    return WritePrivateProfileStringW(L"HUD", wKey, wVal, path.c_str()) != 0;
+}
+
+bool SaveAllHudMotionToIni() {
+    bool ok = true;
+    const auto& cfg = GetSettings();
+    for (int i = 0; i < HUD_MOTION_COUNT; ++i) {
+        if (!SaveHudMotionToIni(i, cfg.hudMotion[i])) {
             ok = false;
         }
     }

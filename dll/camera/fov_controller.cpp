@@ -1,6 +1,7 @@
 #include "camera/fov_controller.h"
 #include "config/settings.h"
 #include "core/logger.h"
+#include "hud/hud_motion.h"
 #include "menus/gameplay_fov_menu.h"
 #include "menus/intro_skip.h"
 #include "menus/main_menu_options_list.h"
@@ -299,6 +300,7 @@ void StartModWorker(HMODULE selfModule) {
         InstallGameplayFovMenuHooks(exeBase);
         InstallVideoOptionsMenuHooks(exeBase);
         InstallMainMenuOptionsListHooks(exeBase);
+        InstallHudMotionHooks(exeBase);
 
         g_workerThread = std::thread(WorkerLoop, exeBase);
     });
