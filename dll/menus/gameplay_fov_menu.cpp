@@ -25,6 +25,7 @@ constexpr uintptr_t kRvaCopyQwordFn            = 0x001D9970;
 constexpr uintptr_t kRvaSetHoverCallback       = 0x002949A0;
 constexpr uintptr_t kRvaGetRootElement         = 0x00293B90;
 constexpr uintptr_t kRvaSetWidgetText          = 0x0035C450;
+constexpr uintptr_t kRvaSetToggleValue         = 0x00361AA0;
 constexpr uintptr_t kRvaConstructSlider        = 0x003F4BC0;
 constexpr uintptr_t kRvaSetSliderValue         = 0x003F6980;
 constexpr uintptr_t kRvaSetSliderCallback      = 0x003F69F0;
@@ -41,6 +42,7 @@ constexpr uintptr_t kRvaOrigSmartUpWrapInvoke  = 0x004DE820;
 constexpr uintptr_t kRvaOrigSmartDownWrapInvoke = 0x004DE830;
 constexpr uintptr_t kRvaOrigSmartWrapCopy      = 0x004DE840;
 constexpr uintptr_t kRvaAddSmartScreenWidget   = 0x004DF6B0;
+constexpr uintptr_t kRvaAddSmartScreenBoolToggle = 0x004DF800;
 constexpr uintptr_t kRvaAttachWidget           = 0x008C9A90;
 constexpr uintptr_t kRvaFindElementByPath      = 0x008CE9F0;
 constexpr uintptr_t kRvaFocusWidget            = 0x008CF110; // FocusManager::SetFocus(focusTarget)
@@ -130,6 +132,13 @@ struct SmartScreenConfig {
 };
 static_assert(offsetof(SmartScreenConfig, infoPanelFn) + 8 == 0x28, "SmartScreenConfig::infoPanelFn.capture offset mismatch");
 
+struct EngineUiString {
+    char buf[16];     // Inline SSO buffer when cap < 16
+    uint64_t size;
+    uint64_t cap;
+};
+static_assert(sizeof(EngineUiString) == 0x20, "EngineUiString must be 0x20 bytes");
+
 // Engine function pointer types
 using FnCopyQword           = void(*)(void* dst, const void* src);
 using FnVoidCapture         = void(*)(void* capture);
@@ -140,9 +149,19 @@ using FnConstructSlider     = void**(*)(void** outUniquePtr, void** pElem, Slide
 using FnAttachWidget        = void*(*)(void* panel, void** pUniquePtr);
 using FnSetSliderValue      = void(*)(void* slider, float val);
 using FnSetSliderCallback   = void(*)(void* slider, CmuiFunc* cb);
+using FnSetToggleValue      = uint8_t(*)(void* toggleWidget, uint8_t val);
 using FnSetWidgetText       = void(*)(void* rootElem, void* labelObj, const char* text);
 using FnCreateButtonWidget  = void*(*)(void* screen, void* panel, const char* elemPath, const char* label, CmuiFunc* onClick, uint8_t flag);
 using FnAddSmartScreenWidget = void(*)(SmartScreenConfig* cfg, int tabIdx, uint32_t widgetType, CmuiFunc* factory);
+using FnAddSmartScreenBoolToggle = void(*)(
+    void* screen,
+    void** outWidgetSlot,
+    uint8_t tabIdx,
+    SmartScreenConfig* cfg,
+    EngineUiString* label,
+    CmuiFunc* onValueChanged,
+    CmuiFunc* postCreateCb
+);
 using FnGetLocalizedString  = const char*(*)(void* screen, const char* lngKey);
 using FnHasVanillaChanges   = uint8_t(*)(void* screen);
 using FnUiSetBool           = void(*)(void* uiElem, uint8_t val);
@@ -174,6 +193,7 @@ struct GameplayMenuState {
     bool inFovSubmenu = false;
     bool inHudMotionSubmenu = false;
     bool suppressSliderCb = false;
+    bool suppressToggleCb = false;
     void* activeCustomHoverCtrl = nullptr;
     void* lastHoverSoundGroup = nullptr;
     ULONGLONG lastHoverLeaveTick = 0;
@@ -199,12 +219,15 @@ struct GameplayMenuState {
     std::vector<void*> hudMotionSubmenuWidgets;
     void* hudMotionSliders[HUD_MOTION_COUNT] = {};
     float savedHudMotion[HUD_MOTION_COUNT] = {};
+    void* hudMotionRollToggle = nullptr;
+    bool savedHudMotionRoll = kHudMotionRollDefault;
 
     void Reset(void* screen) {
         currentScreen = screen;
         inFovSubmenu = false;
         inHudMotionSubmenu = false;
         suppressSliderCb = false;
+        suppressToggleCb = false;
         activeCustomHoverCtrl = nullptr;
         lastHoverSoundGroup = nullptr;
         lastHoverLeaveTick = 0;
@@ -234,6 +257,8 @@ struct GameplayMenuState {
             hudMotionSliders[i] = nullptr;
             savedHudMotion[i] = kHudMotionSlots[i].defaultVal;
         }
+        hudMotionRollToggle = nullptr;
+        savedHudMotionRoll = kHudMotionRollDefault;
     }
 };
 
@@ -257,6 +282,9 @@ CmuiFuncVtable g_hudMotionSliderFactoryVtable{};
 CmuiFuncVtable g_openHudMotionClickVtable{};
 CmuiFuncVtable g_closeHudMotionClickVtable{};
 CmuiFuncVtable g_hudMotionSliderChangedVtable{};
+CmuiFuncVtable g_hudMotionRollChangedVtable{};
+CmuiFuncVtable g_hudMotionRollPostCreateVtable{};
+CmuiFuncVtable g_hudMotionRollSpyVtable{};
 CmuiFuncVtable g_customHoverInfoVtable{};
 CmuiFuncVtable g_customNavWrapVtable{};
 
@@ -401,7 +429,10 @@ uint8_t Hook_SmartUpWrap(void* capture, const int32_t* pDirX, const int32_t* pDi
         if (SafeReadPtr(reinterpret_cast<uintptr_t>(capture), &block) && block &&
             SafeReadPtr(reinterpret_cast<uintptr_t>(block), &screen) && screen == g_ui.currentScreen &&
             SafeReadPtr(reinterpret_cast<uintptr_t>(block) + sizeof(void*), &origTarget)) {
-            if (origTarget == g_ui.hudMotionSliders[HUD_MOTION_COUNT - 1]) {
+            void* osdTailWidget = g_ui.hudMotionRollToggle
+                                      ? g_ui.hudMotionRollToggle
+                                      : g_ui.hudMotionSliders[HUD_MOTION_COUNT - 1];
+            if (origTarget == osdTailWidget) {
                 if (!g_ui.inHudMotionSubmenu && !g_ui.osdWidgets.empty()) {
                     SafeFocusAndScrollWidget(screen, g_ui.osdWidgets.back(), 1.0f);
                     return 1;
@@ -583,6 +614,7 @@ void SnapshotSavedFovs() {
     for (int i = 0; i < HUD_MOTION_COUNT; ++i) {
         g_ui.savedHudMotion[i] = cfg.hudMotion[i];
     }
+    g_ui.savedHudMotionRoll = cfg.hudMotionRoll;
 }
 
 void UpdateSliderChangedDot(int slot, float curDeg) {
@@ -599,8 +631,16 @@ void UpdateHudMotionChangedDot(int slot, float curVal) {
         g_ui.hudMotionSliders[slot], changed ? 1 : 0);
 }
 
+void UpdateHudMotionRollDot(bool curVal) {
+    if (!g_ui.hudMotionRollToggle || g_exeBase == 0) return;
+    bool changed = (curVal != g_ui.savedHudMotionRoll);
+    reinterpret_cast<FnUiSetBool>(g_exeBase + kRvaSetChangedOptionVis)(
+        g_ui.hudMotionRollToggle, changed ? 1 : 0);
+}
+
 void SyncSlidersFromSettings() {
     auto fnSetVal = reinterpret_cast<FnSetSliderValue>(g_exeBase + kRvaSetSliderValue);
+    auto fnSetToggle = reinterpret_cast<FnSetToggleValue>(g_exeBase + kRvaSetToggleValue);
     const auto& cfg = GetSettings();
     g_ui.suppressSliderCb = true;
     for (int i = 0; i < CAM_COUNT; ++i) {
@@ -618,6 +658,13 @@ void SyncSlidersFromSettings() {
         }
     }
     g_ui.suppressSliderCb = false;
+
+    if (g_ui.hudMotionRollToggle != nullptr) {
+        g_ui.suppressToggleCb = true;
+        fnSetToggle(g_ui.hudMotionRollToggle, cfg.hudMotionRoll ? 1 : 0);
+        g_ui.suppressToggleCb = false;
+        UpdateHudMotionRollDot(cfg.hudMotionRoll);
+    }
 }
 
 void RevertUnsavedHudMotionChanges() {
@@ -625,6 +672,7 @@ void RevertUnsavedHudMotionChanges() {
     for (int i = 0; i < HUD_MOTION_COUNT; ++i) {
         cfg.hudMotion[i] = g_ui.savedHudMotion[i];
     }
+    cfg.hudMotionRoll = g_ui.savedHudMotionRoll;
     SyncHudMotionAtomicsFromSettings();
 }
 
@@ -645,6 +693,9 @@ bool HasVanillaUnsavedChanges(void* screen) {
 
 bool HasCustomUnsavedChanges() {
     const auto& cfg = GetSettings();
+    if (cfg.hudMotionRoll != g_ui.savedHudMotionRoll) {
+        return true;
+    }
     for (int i = 0; i < HUD_MOTION_COUNT; ++i) {
         if (std::fabs(cfg.hudMotion[i] - g_ui.savedHudMotion[i]) >= 0.25f) {
             return true;
@@ -1150,6 +1201,53 @@ void* Hook_HudMotionSliderFactoryInvoke(void* capture, void** pPanel, const char
     return slider;
 }
 
+void Hook_OnHudMotionRollChanged(void* /*capture*/, const uint8_t* newValPtr) {
+    if (g_ui.suppressToggleCb || !newValPtr) return;
+    bool newVal = (*newValPtr != 0);
+    if (GetSettings().hudMotionRoll == newVal) return;
+
+    LogInfo("[Menu] HUD Motion Rotation toggle changed -> %s", newVal ? "ON" : "OFF");
+    NotifyHudMotionRotationChanged(newVal);
+    UpdateHudMotionRollDot(newVal);
+    RefreshApplyButtonVisibility(g_ui.currentScreen);
+}
+
+void* Hook_HudMotionRollPostCreate(void* /*capture*/, void** /*pPanel*/, const char** /*pElemPath*/, void** /*pRowElem*/) {
+    void* toggle = g_ui.hudMotionRollToggle;
+    if (!toggle) return nullptr;
+
+    bool initVal = GetSettings().hudMotionRoll;
+    auto fnSetToggle = reinterpret_cast<FnSetToggleValue>(g_exeBase + kRvaSetToggleValue);
+    g_ui.suppressToggleCb = true;
+    fnSetToggle(toggle, initVal ? 1 : 0);
+    g_ui.suppressToggleCb = false;
+    UpdateHudMotionRollDot(initVal);
+
+    LogInfo("[Menu] Initialized 'Rotation' toggle in HUD Motion submenu (init=%s)", initVal ? "ON" : "OFF");
+    return nullptr;
+}
+
+void* Hook_HudMotionRollSpyInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
+    auto* cap = reinterpret_cast<uint64_t*>(capture);
+    auto* origVtable = reinterpret_cast<CmuiFuncVtable*>(cap[7]);
+    void* widget = nullptr;
+    if (origVtable && origVtable->invoke) {
+        auto origInvoke = reinterpret_cast<FnWidgetFactoryInvoke>(origVtable->invoke);
+        widget = origInvoke(capture, pPanel, pElemPath, pRowElem);
+    }
+    if (widget) {
+        g_ui.hudMotionRollToggle = widget;
+        g_ui.hudMotionSubmenuWidgets.push_back(widget);
+        BindCustomHoverInfo(g_ui.currentScreen, widget,
+                            "Rotates the HUD smoothly in response to the camera's bank angle.");
+    }
+    if (pRowElem && *pRowElem) {
+        g_ui.hudMotionSubmenuRows.push_back(*pRowElem);
+        SetRowVisibleAndEnabled(*pRowElem, false);
+    }
+    return widget;
+}
+
 void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
     if (!cfg || !screen) return;
     if (!cfg->infoPanelName || std::strcmp(cfg->infoPanelName, "options_info_panel") != 0) {
@@ -1253,6 +1351,36 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
             fnAddWidget(cfg, kTabIdxOsd, kWidgetTypeSlider, &sliderFn);
         }
 
+        // Append native "Rotation" boolean toggle right after the 4 HUD motion sliders
+        {
+            EngineUiString label{};
+            constexpr const char kRotLabel[] = "Rotation";
+            static_assert(sizeof(kRotLabel) <= sizeof(label.buf), "Label must fit inline SSO buffer (<16 chars)");
+            std::memcpy(label.buf, kRotLabel, sizeof(kRotLabel));
+            label.size = sizeof(kRotLabel) - 1;
+            label.cap = 15;
+
+            CmuiFunc onChanged{};
+            onChanged.vtable = &g_hudMotionRollChangedVtable;
+            onChanged.capture[0] = reinterpret_cast<uint64_t>(screen);
+
+            CmuiFunc postCreate{};
+            postCreate.vtable = &g_hudMotionRollPostCreateVtable;
+            postCreate.capture[0] = reinterpret_cast<uint64_t>(screen);
+
+            auto fnAddToggle = reinterpret_cast<FnAddSmartScreenBoolToggle>(g_exeBase + kRvaAddSmartScreenBoolToggle);
+            fnAddToggle(screen, &g_ui.hudMotionRollToggle, static_cast<uint8_t>(kTabIdxOsd), cfg, &label, &onChanged, &postCreate);
+
+            TabEntry& tab = cfg->tabsBegin[kTabIdxOsd];
+            if (tab.end && tab.end > tab.begin) {
+                WidgetEntry& rollEntry = tab.end[-1];
+                if (rollEntry.factory.vtable && rollEntry.factory.vtable != &g_hudMotionRollSpyVtable) {
+                    rollEntry.factory.capture[7] = reinterpret_cast<uint64_t>(rollEntry.factory.vtable);
+                    rollEntry.factory.vtable = &g_hudMotionRollSpyVtable;
+                }
+            }
+        }
+
         // Move "HUD Motion" button from index origOsdRows to index 0 (very top of OSD tab)
         // using proper CmuiFunc move/destroy semantics, then wrap the vanilla OSD rows [1..origOsdRows].
         TabEntry& osdTab = cfg->tabsBegin[kTabIdxOsd];
@@ -1273,7 +1401,7 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
             }
         }
 
-        LogInfo("[Menu] Injected 'HUD Motion' at top + 1 back + %d sliders into Options -> Gameplay -> OSD (origOsdRows=%td).",
+        LogInfo("[Menu] Injected 'HUD Motion' at top + 1 back + %d sliders + 'Rotation' toggle into Options -> Gameplay -> OSD (origOsdRows=%td).",
                 HUD_MOTION_COUNT, origOsdRows);
     }
 }
@@ -1458,6 +1586,24 @@ bool InstallGameplayFovMenuHooks(uintptr_t exeBase) {
         origCopyQword,
         origCopyQword,
         origNoop
+    };
+    g_hudMotionRollChangedVtable = {
+        reinterpret_cast<void*>(&Hook_OnHudMotionRollChanged),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    };
+    g_hudMotionRollPostCreateVtable = {
+        reinterpret_cast<void*>(&Hook_HudMotionRollPostCreate),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    };
+    g_hudMotionRollSpyVtable = {
+        reinterpret_cast<void*>(&Hook_HudMotionRollSpyInvoke),
+        reinterpret_cast<void*>(&Hook_OsdRowSpyCopy),
+        reinterpret_cast<void*>(&Hook_OsdRowSpyMove),
+        reinterpret_cast<void*>(&Hook_OsdRowSpyDestroy)
     };
     g_customHoverInfoVtable = {
         reinterpret_cast<void*>(&Hook_CustomHoverInfo),

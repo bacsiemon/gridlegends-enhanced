@@ -114,7 +114,8 @@ bool WriteDefaultIniIfMissing() {
         "Motion2DHorizontal = 50\n"
         "Motion2DVertical = 50\n"
         "Motion3D = 50\n"
-        "SpeedZoomOut = 50\n";
+        "SpeedZoomOut = 50\n"
+        "Rotation = true\n";
 
     std::fputs(kDefaultIni, f);
     std::fclose(f);
@@ -168,9 +169,13 @@ bool LoadSettingsFromIni() {
             else if (key == "ChaseNear" && parsed.cameraFovDeg[CAM_CHASE_NEAR] == 0.0f) parsed.cameraFovDeg[CAM_CHASE_NEAR] = SanitizeFovDeg(ParseFloat(val, 0.0f));
             else if (key == "ChaseFar" && parsed.cameraFovDeg[CAM_CHASE_FAR] == 0.0f) parsed.cameraFovDeg[CAM_CHASE_FAR] = SanitizeFovDeg(ParseFloat(val, 0.0f));
         } else if (section == "HUD") {
-            for (int i = 0; i < HUD_MOTION_COUNT; ++i) {
-                if (key == kHudMotionSlots[i].iniKey) {
-                    parsed.hudMotion[i] = SanitizeHudMotion(ParseFloat(val, kHudMotionSlots[i].defaultVal));
+            if (key == "Rotation" || key == "RollMotion") {
+                parsed.hudMotionRoll = ParseBool(val, parsed.hudMotionRoll);
+            } else {
+                for (int i = 0; i < HUD_MOTION_COUNT; ++i) {
+                    if (key == kHudMotionSlots[i].iniKey) {
+                        parsed.hudMotion[i] = SanitizeHudMotion(ParseFloat(val, kHudMotionSlots[i].defaultVal));
+                    }
                 }
             }
         }
@@ -179,7 +184,7 @@ bool LoadSettingsFromIni() {
     parsed.pollIntervalMs = std::clamp(parsed.pollIntervalMs, 1, 100);
     g_settings = parsed;
     LogInfo(
-        "Loaded settings: enabled=%d skipIntro=%d fixSponsorProgress=%d keepSponsorProgressOnSwitch=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f)",
+        "Loaded settings: enabled=%d skipIntro=%d fixSponsorProgress=%d keepSponsorProgressOnSwitch=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f Roll=%d)",
         g_settings.enabled ? 1 : 0,
         g_settings.skipIntro ? 1 : 0,
         g_settings.fixSponsorProgress ? 1 : 0,
@@ -194,7 +199,8 @@ bool LoadSettingsFromIni() {
         g_settings.hudMotion[HUD_MOTION_2D_HORIZONTAL],
         g_settings.hudMotion[HUD_MOTION_2D_VERTICAL],
         g_settings.hudMotion[HUD_MOTION_3D],
-        g_settings.hudMotion[HUD_MOTION_SPEED_ZOOM]
+        g_settings.hudMotion[HUD_MOTION_SPEED_ZOOM],
+        g_settings.hudMotionRoll ? 1 : 0
     );
     return true;
 }
@@ -241,6 +247,10 @@ bool SaveAllHudMotionToIni() {
         if (!SaveHudMotionToIni(i, cfg.hudMotion[i])) {
             ok = false;
         }
+    }
+    const std::wstring path = GetIniFilePath();
+    if (!WritePrivateProfileStringW(L"HUD", L"Rotation", cfg.hudMotionRoll ? L"true" : L"false", path.c_str())) {
+        ok = false;
     }
     return ok;
 }

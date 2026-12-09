@@ -59,6 +59,7 @@ inline constexpr float kHudMotionMin = 0.0f;
 inline constexpr float kHudMotionMax = 100.0f;
 inline constexpr float kHudMotionStep = 5.0f;
 inline constexpr float kHudMotionDefault = 50.0f;
+inline constexpr bool  kHudMotionRollDefault = true;
 
 inline constexpr std::array<HudMotionSlotInfo, HUD_MOTION_COUNT> kHudMotionSlots = {{
     {"Motion2DHorizontal", "2D Horizontal",  "Controls horizontal lateral cornering sway of the HUD.", kHudMotionDefault},
@@ -79,10 +80,11 @@ struct ModSettings {
     // [CameraFOV] per-camera FOV in degrees (0.0 = vanilla default untouched; otherwise 30..120)
     std::array<float, CAM_COUNT> cameraFovDeg = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
-    // [HUD] HUD motion intensities (0..100, step 5)
+    // [HUD] HUD motion intensities (0..100, step 5) & roll motion toggle
     std::array<float, HUD_MOTION_COUNT> hudMotion = {
         kHudMotionDefault, kHudMotionDefault, kHudMotionDefault, kHudMotionDefault
     };
+    bool hudMotionRoll = kHudMotionRollDefault;
 };
 
 ModSettings& GetSettings();

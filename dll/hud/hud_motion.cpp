@@ -47,6 +47,7 @@ constexpr uintptr_t kOffElemScaleX         = 0x170;
 constexpr uintptr_t kOffElemScaleY         = 0x174;
 constexpr uintptr_t kOffElemPivotX         = 0x180;
 constexpr uintptr_t kOffElemPivotY         = 0x184;
+constexpr uintptr_t kOffElemRotZ           = 0x198; // float degrees (Z-axis 2D plane rotation)
 constexpr uintptr_t kOffElemTransformFlag  = 0x240; // bit 2 (0x04) = matrix dirty
 constexpr uintptr_t kOffElemVisible        = 0x268; // uint8_t
 constexpr uintptr_t kOffElemMutex          = 0x2A0; // CRITICAL_SECTION* wrapper
@@ -143,6 +144,7 @@ struct ElementBaseline {
     float scaleY = 1.0f;
     float pivotX = 0.5f;
     float pivotY = 0.5f;
+    float rotZ = 0.0f;
     float rectW = 0.0f;
     float rectH = 0.0f;
     uint8_t hAlign = 0;
@@ -169,6 +171,7 @@ struct MotionKinematics {
     Spring1D springDy{};
     Spring1D springZoomSpeed{};
     Spring1D springZoom3D{};
+    Spring1D springRotZ{};
 
     void ResetAll() {
         hasPrevPose = false;
@@ -182,6 +185,7 @@ struct MotionKinematics {
         springDy.Reset(0.0f);
         springZoomSpeed.Reset(1.0f);
         springZoom3D.Reset(1.0f);
+        springRotZ.Reset(0.0f);
     }
 
     void ResetVelocityHistory() {
@@ -217,6 +221,7 @@ struct ActiveHudInstance {
     float lastDx = 0.0f;
     float lastDy = 0.0f;
     float lastZoom = 1.0f;
+    float lastRotZ = 0.0f;
 
     MotionKinematics kin{};
 
@@ -236,6 +241,7 @@ struct ActiveHudInstance {
         lastDx = 0.0f;
         lastDy = 0.0f;
         lastZoom = 1.0f;
+        lastRotZ = 0.0f;
         kin.ResetAll();
     }
 };
@@ -244,6 +250,7 @@ uintptr_t g_exeBase = 0;
 std::array<std::atomic<float>, HUD_MOTION_COUNT> g_liveMotion = {
     kHudMotionDefault, kHudMotionDefault, kHudMotionDefault, kHudMotionDefault
 };
+std::atomic<bool> g_liveRotation{kHudMotionRollDefault};
 
 // One cloned 48-slot vtable per HUD factory slot (static DLL storage, zero heap allocs)
 void* g_hudOrigVtables[kHudFactories.size()] = {};
@@ -309,6 +316,7 @@ bool SafeReadElementBaseline(void* elem, ElementBaseline* out, void** outParent)
         out->scaleY       = *reinterpret_cast<const float*>(b + kOffElemScaleY);
         out->pivotX       = *reinterpret_cast<const float*>(b + kOffElemPivotX);
         out->pivotY       = *reinterpret_cast<const float*>(b + kOffElemPivotY);
+        out->rotZ         = *reinterpret_cast<const float*>(b + kOffElemRotZ);
         out->rectW        = *reinterpret_cast<const float*>(b + kOffElemLayoutRect + 8);
         out->rectH        = *reinterpret_cast<const float*>(b + kOffElemLayoutRect + 12);
         return true;
@@ -333,15 +341,16 @@ bool SafeSetIgnoreParentTransform(void* elem, uint8_t value, uint8_t* outPrev) {
     }
 }
 
-// Thread-safe pure translation + uniform scale write on visibility_control:
+// Thread-safe pure translation, uniform scale, and 2D Z-rotation write on visibility_control:
 // Acquires [elem + 0x2A0] CRITICAL_SECTION (same lock used by 0x8C9D60 Render and 0x8D95B0 Arrange),
-// updates ONLY margins (translation) and uniform scale around pivot (0.5, 0.5) — never touching
-// rotation, skew, or perspective — and marks ONLY transform-dirty (+0x240 |= 4, +0x306 = 1).
-bool SafeWriteTranslationAndScale(uintptr_t exeBase,
-                                  void* elem,
-                                  float mTop, float mBot, float mLeft, float mRight,
-                                  float scaleX, float scaleY,
-                                  float pivotX, float pivotY) {
+// updates ONLY margins (translation), uniform scale around pivot (0.5, 0.5), and rotZ (no rotX/rotY/perspective)
+// — then marks ONLY transform-dirty (+0x240 |= 4, +0x306 = 1).
+bool SafeWriteContainerTransform(uintptr_t exeBase,
+                                 void* elem,
+                                 float mTop, float mBot, float mLeft, float mRight,
+                                 float scaleX, float scaleY,
+                                 float pivotX, float pivotY,
+                                 float rotZ) {
     if (!elem || exeBase == 0) return false;
     auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLock);
     auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlock);
@@ -363,6 +372,7 @@ bool SafeWriteTranslationAndScale(uintptr_t exeBase,
         *reinterpret_cast<float*>(b + kOffElemScaleY)       = scaleY;
         *reinterpret_cast<float*>(b + kOffElemPivotX)       = pivotX;
         *reinterpret_cast<float*>(b + kOffElemPivotY)       = pivotY;
+        *reinterpret_cast<float*>(b + kOffElemRotZ)         = rotZ;
         *reinterpret_cast<uint8_t*>(b + kOffElemTransformFlag) |= 0x04u;
         *reinterpret_cast<uint8_t*>(b + kOffElemSelfTfDirty)    = 1u;
         if (locked) {
@@ -460,7 +470,7 @@ inline float LengthSq(const Vec3& a) {
     return a.x * a.x + a.y * a.y + a.z * a.z;
 }
 
-void ApplyContainerMotion(ActiveHudInstance& inst, float dx, float dy, float zoom, bool forceWrite) {
+void ApplyContainerMotion(ActiveHudInstance& inst, float dx, float dy, float zoom, float rotZ, bool forceWrite) {
     if (!inst.visCtrl) return;
 
     if (!forceWrite && !SafeIsElementVisible(inst.visCtrl)) {
@@ -471,7 +481,8 @@ void ApplyContainerMotion(ActiveHudInstance& inst, float dx, float dy, float zoo
     if (!forceWrite && inst.hasApplied) {
         if (std::fabs(dx - inst.lastDx) < 0.05f &&
             std::fabs(dy - inst.lastDy) < 0.05f &&
-            std::fabs(zoom - inst.lastZoom) < 0.0002f) {
+            std::fabs(zoom - inst.lastZoom) < 0.0002f &&
+            std::fabs(rotZ - inst.lastRotZ) < 0.01f) {
             return;
         }
     }
@@ -485,16 +496,18 @@ void ApplyContainerMotion(ActiveHudInstance& inst, float dx, float dy, float zoo
     float mTop    = inst.base.marginTop    + dy * vFactor;
     float mBottom = inst.base.marginBottom - dy * vFactor;
 
-    if (SafeWriteTranslationAndScale(
+    if (SafeWriteContainerTransform(
             g_exeBase,
             inst.visCtrl,
             mTop, mBottom, mLeft, mRight,
             inst.base.scaleX * zoom, inst.base.scaleY * zoom,
-            0.5f, 0.5f)) {
+            0.5f, 0.5f,
+            inst.base.rotZ + rotZ)) {
         inst.hasApplied = true;
         inst.lastDx = dx;
         inst.lastDy = dy;
         inst.lastZoom = zoom;
+        inst.lastRotZ = rotZ;
         inst.baselineRestored = false;
         PropagateDirtyFromElement(inst.visCtrl, inst.visCtrlParent);
     }
@@ -503,16 +516,18 @@ void ApplyContainerMotion(ActiveHudInstance& inst, float dx, float dy, float zoo
 void RestoreToBaseline(ActiveHudInstance& inst, bool restoreDetachedChildren) {
     if (!inst.targetCached) return;
     if (!inst.baselineRestored && inst.visCtrl) {
-        if (SafeWriteTranslationAndScale(
+        if (SafeWriteContainerTransform(
                 g_exeBase,
                 inst.visCtrl,
                 inst.base.marginTop, inst.base.marginBottom, inst.base.marginLeft, inst.base.marginRight,
                 inst.base.scaleX, inst.base.scaleY,
-                inst.base.pivotX, inst.base.pivotY)) {
+                inst.base.pivotX, inst.base.pivotY,
+                inst.base.rotZ)) {
             inst.hasApplied = true;
             inst.lastDx = 0.0f;
             inst.lastDy = 0.0f;
             inst.lastZoom = 1.0f;
+            inst.lastRotZ = 0.0f;
             PropagateDirtyFromElement(inst.visCtrl, inst.visCtrlParent);
         }
         inst.baselineRestored = true;
@@ -556,6 +571,7 @@ bool TryCacheHudTarget(ActiveHudInstance& inst) {
     if (!std::isfinite(base.scaleY) || base.scaleY <= 0.01f) base.scaleY = 1.0f;
     if (!std::isfinite(base.pivotX)) base.pivotX = 0.5f;
     if (!std::isfinite(base.pivotY)) base.pivotY = 0.5f;
+    if (!std::isfinite(base.rotZ)) base.rotZ = 0.0f;
 
     inst.visCtrl = visCtrl;
     inst.visCtrlParent = visParent ? visParent : rootElem;
@@ -601,8 +617,9 @@ void UpdateHudMotionForInstance(ActiveHudInstance& inst, float rawDt) {
     const float s2dV  = g_liveMotion[HUD_MOTION_2D_VERTICAL].load(std::memory_order_relaxed) * 0.01f;
     const float s3d   = g_liveMotion[HUD_MOTION_3D].load(std::memory_order_relaxed) * 0.01f;
     const float sZoom = g_liveMotion[HUD_MOTION_SPEED_ZOOM].load(std::memory_order_relaxed) * 0.01f;
+    const bool rotEnabled = g_liveRotation.load(std::memory_order_relaxed);
 
-    const bool anyEnabled = (s2dH > 0.001f || s2dV > 0.001f || s3d > 0.001f || sZoom > 0.001f);
+    const bool anyEnabled = (s2dH > 0.001f || s2dV > 0.001f || s3d > 0.001f || sZoom > 0.001f || rotEnabled);
     if (!anyEnabled) {
         if (inst.targetCached && !inst.baselineRestored) {
             RestoreToBaseline(inst, false);
@@ -632,6 +649,7 @@ void UpdateHudMotionForInstance(ActiveHudInstance& inst, float rawDt) {
     float targetDy = 0.0f;
     float targetZoomSpeed = 1.0f;
     float targetZoom3D = 1.0f;
+    float targetRotZ = 0.0f;
 
     if (cam.isDrivingCam) {
         if (!inst.loggedFirstSample) {
@@ -730,10 +748,18 @@ void UpdateHudMotionForInstance(ActiveHudInstance& inst, float rawDt) {
                         1.0f - 2.0f * (qx * qx + qz * qz),
                         2.0f * (qy * qz + qx * qw)
                     };
+                    const float rawCamUpY = camUp.y;
                     if (camUp.y < 0.0f) {
                         camUp.x = -camUp.x;
                         camUp.y = -camUp.y;
                         camUp.z = -camUp.z;
+                    }
+
+                    // Camera bank / roll angle reaction (smoothly counter-tilts HUD toward horizon)
+                    if (rotEnabled && rawCamUpY > 0.25f) {
+                        constexpr float kRadToDeg = 57.2957795f;
+                        float camBankDeg = std::atan2(camRight.y, rawCamUpY) * kRadToDeg;
+                        targetRotZ = 4.5f * std::tanh(camBankDeg / 18.0f);
                     }
 
                     float speedMag = std::sqrt(LengthSq(k.velFiltered));
@@ -785,12 +811,15 @@ void UpdateHudMotionForInstance(ActiveHudInstance& inst, float rawDt) {
     k.springDy.Step(targetDy, 17.0f, 0.74f, dt);
     k.springZoom3D.Step(targetZoom3D, 14.0f, 0.80f, dt);
     k.springZoomSpeed.Step(targetZoomSpeed, 6.5f, 0.95f, dt);
+    k.springRotZ.Step(rotEnabled ? targetRotZ : 0.0f, 14.0f, 0.80f, dt);
 
     const float dx   = ClampF(k.springDx.pos, -34.0f, 34.0f);
     const float dy   = ClampF(k.springDy.pos, -24.0f, 24.0f);
     const float zoom = ClampF(k.springZoomSpeed.pos * k.springZoom3D.pos, 0.86f, 1.05f);
+    const float rotZ = rotEnabled ? ClampF(k.springRotZ.pos, -6.0f, 6.0f)
+                                  : ((std::fabs(k.springRotZ.pos) > 0.01f) ? ClampF(k.springRotZ.pos, -6.0f, 6.0f) : 0.0f);
 
-    ApplyContainerMotion(inst, dx, dy, zoom, false);
+    ApplyContainerMotion(inst, dx, dy, zoom, rotZ, false);
 }
 
 // ---- Active HUD instance lookup & vtable hooks ----
@@ -923,6 +952,7 @@ void SyncHudMotionAtomicsFromSettings() {
         float v = ClampF(cfg.hudMotion[i], kHudMotionMin, kHudMotionMax);
         g_liveMotion[i].store(v, std::memory_order_relaxed);
     }
+    g_liveRotation.store(cfg.hudMotionRoll, std::memory_order_relaxed);
 }
 
 void NotifyHudMotionChanged(int slot, float value) {
@@ -932,14 +962,22 @@ void NotifyHudMotionChanged(int slot, float value) {
     g_liveMotion[slot].store(clamped, std::memory_order_relaxed);
 }
 
+void NotifyHudMotionRotationChanged(bool enabled) {
+    GetSettings().hudMotionRoll = enabled;
+    g_liveRotation.store(enabled, std::memory_order_relaxed);
+}
+
 void RestoreAllHudMotionToDefaults() {
     auto& cfg = GetSettings();
     for (int i = 0; i < HUD_MOTION_COUNT; ++i) {
         cfg.hudMotion[i] = kHudMotionSlots[i].defaultVal;
         g_liveMotion[i].store(cfg.hudMotion[i], std::memory_order_relaxed);
     }
+    cfg.hudMotionRoll = kHudMotionRollDefault;
+    g_liveRotation.store(cfg.hudMotionRoll, std::memory_order_relaxed);
     SaveAllHudMotionToIni();
-    LogInfo("[HUD] Restored all 4 HUD motion sliders to defaults (%.0f).", kHudMotionDefault);
+    LogInfo("[HUD] Restored all HUD motion settings to defaults (sliders=%.0f, rotation=%s).",
+            kHudMotionDefault, cfg.hudMotionRoll ? "ON" : "OFF");
 }
 
 bool InstallHudMotionHooks(uintptr_t exeBase) {

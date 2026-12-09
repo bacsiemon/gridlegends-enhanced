@@ -12,10 +12,13 @@ bool InstallHudMotionHooks(uintptr_t exeBase);
 // Updates a live HUD motion slider value (0..100) atomically for immediate in-race preview.
 void NotifyHudMotionChanged(int slot, float value);
 
-// Synchronizes live atomic HUD motion values from GetSettings().hudMotion.
+// Updates the live HUD rotation (camera-angle roll) toggle atomically for immediate preview.
+void NotifyHudMotionRotationChanged(bool enabled);
+
+// Synchronizes live atomic HUD motion values from GetSettings().hudMotion and hudMotionRoll.
 void SyncHudMotionAtomicsFromSettings();
 
-// Restores all 4 HUD motion settings to defaults (50), updates atomics, and persists to INI.
+// Restores all HUD motion settings to defaults, updates atomics, and persists to INI.
 void RestoreAllHudMotionToDefaults();
 
 } // namespace glmod
