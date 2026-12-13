@@ -3,6 +3,8 @@
 #include "camera/fov_controller.h"
 #include "config/settings.h"
 #include "core/logger.h"
+#include "hud/hud_layout.h"
+#include "hud/hud_layout_preview.h"
 #include "hud/hud_motion.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -12,8 +14,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
-#include <string>
 #include <vector>
 
 namespace glmod {
@@ -26,11 +28,13 @@ constexpr uintptr_t kRvaSetHoverCallback       = 0x002949A0;
 constexpr uintptr_t kRvaGetRootElement         = 0x00293B90;
 constexpr uintptr_t kRvaSetWidgetText          = 0x0035C450;
 constexpr uintptr_t kRvaSetToggleValue         = 0x00361AA0;
+constexpr uintptr_t kRvaSetEngineString        = 0x00371F40;
 constexpr uintptr_t kRvaConstructSlider        = 0x003F4BC0;
 constexpr uintptr_t kRvaSetSliderValue         = 0x003F6980;
 constexpr uintptr_t kRvaSetSliderCallback      = 0x003F69F0;
 constexpr uintptr_t kRvaCreateButtonWidget     = 0x0040FA40;
 constexpr uintptr_t kRvaMenuHoverAnim          = 0x00424240; // plays 'play_hover_on' on screen root (focusState == 0)
+constexpr uintptr_t kRvaCreateComboValueU8     = 0x0043F2F0; // CreateComboValueControl<uint8_t>(panel, elemPath, &vec)
 constexpr uintptr_t kRvaOrigOnBack             = 0x004614D0;
 constexpr uintptr_t kRvaOrigOnApply            = 0x00461650;
 constexpr uintptr_t kRvaOrigInfoPanelInvoke    = 0x00461710;
@@ -59,12 +63,18 @@ constexpr uintptr_t kRvaGetUiAllocator         = 0x008F8250;
 constexpr uintptr_t kOffScreenTabMgr           = 0x268;      // +0x2D0 inside = activeTabIdx
 constexpr uintptr_t kOffScreenScrollbars       = 0x270;      // Scrollbar** indexed by activeTabIdx
 constexpr uintptr_t kOffTabMgrActiveTab        = 0x2D0;
+constexpr uintptr_t kOffScreenFullOsdCombo     = 0x978;      // Vanilla OSD "Full" master combo (lng_options_osd_full)
 constexpr uintptr_t kOffScreenApplyPrompt      = 0x1140;     // Vanilla bottom-bar "Apply" prompt widget
 
 // SliderExtendedControl child sub-control offsets (each is a BaseControl/TrackBar with vtable[18] == kRvaSetHoverCallback)
 constexpr uintptr_t kOffSliderPrevArrow        = 0x188;
 constexpr uintptr_t kOffSliderNextArrow        = 0x190;
 constexpr uintptr_t kOffSliderTrack            = 0x198;
+constexpr uintptr_t kOffSliderMinVal           = 0x1D8;
+constexpr uintptr_t kOffSliderMaxVal           = 0x1DC;
+constexpr uintptr_t kOffComboOnChanged         = 0x1E8;
+constexpr uintptr_t kOffComboLabelObj          = 0x238;
+constexpr uintptr_t kOffSliderLabelObj         = 0x280;
 constexpr size_t    kVtableSlotGetFocusNode    = 3;          // +0x18
 constexpr size_t    kVtableSlotSetHoverCb      = 18;         // +0x90
 
@@ -84,6 +94,7 @@ constexpr uintptr_t kRvaSrSmartDownWrapVTable  = 0x01A79F20;
 constexpr uintptr_t kRvaSrSmartDownWrapGuard   = 0x01A79F40;
 
 constexpr uint32_t kWidgetTypeButton = 1;
+constexpr uint32_t kWidgetTypeCombo  = 2;
 constexpr uint32_t kWidgetTypeSlider = 3;
 
 struct CmuiFuncVtable {
@@ -139,6 +150,19 @@ struct EngineUiString {
 };
 static_assert(sizeof(EngineUiString) == 0x20, "EngineUiString must be 0x20 bytes");
 
+struct ComboOptionU8 {
+    uint8_t value;
+    uint8_t pad[7];
+    EngineUiString label;
+};
+static_assert(sizeof(ComboOptionU8) == 0x28, "ComboOptionU8 must be 0x28 bytes");
+
+struct ComboOptionU8Vec {
+    ComboOptionU8* begin;
+    ComboOptionU8* end;
+    ComboOptionU8* cap;
+};
+
 // Engine function pointer types
 using FnCopyQword           = void(*)(void* dst, const void* src);
 using FnVoidCapture         = void(*)(void* capture);
@@ -150,6 +174,8 @@ using FnAttachWidget        = void*(*)(void* panel, void** pUniquePtr);
 using FnSetSliderValue      = void(*)(void* slider, float val);
 using FnSetSliderCallback   = void(*)(void* slider, CmuiFunc* cb);
 using FnSetToggleValue      = uint8_t(*)(void* toggleWidget, uint8_t val);
+using FnSetEngineString     = void(*)(void* engStr, const char* cstr);
+using FnCreateComboValueU8  = void*(*)(void* panel, const char* elemPath, ComboOptionU8Vec* optionsVec);
 using FnSetWidgetText       = void(*)(void* rootElem, void* labelObj, const char* text);
 using FnCreateButtonWidget  = void*(*)(void* screen, void* panel, const char* elemPath, const char* label, CmuiFunc* onClick, uint8_t flag);
 using FnAddSmartScreenWidget = void(*)(SmartScreenConfig* cfg, int tabIdx, uint32_t widgetType, CmuiFunc* factory);
@@ -186,14 +212,45 @@ enum class NavWrapMode : uint64_t {
     FovBackUp          = 2,
     OsdBottomDown      = 3,
     HudMotionBackUp    = 4,
+    HudMotionTailDown  = 5,
+    HudLayoutBackUp    = 6,
+};
+
+enum HudLayoutComboKind : uint64_t {
+    HUD_LAYOUT_COMBO_ENABLED = 0,
+    HUD_LAYOUT_COMBO_PREVENT_OVERLAP = 1,
+    HUD_LAYOUT_COMBO_PREVIEW_MODE = 2,
+    HUD_LAYOUT_COMBO_ANCHOR = 3,
+    HUD_LAYOUT_COMBO_ALIGN = 4,
+    HUD_LAYOUT_COMBO_TIMING_ALIGN = 5,
+    HUD_LAYOUT_COMBO_MIRROR = 6,
+    HUD_LAYOUT_COMBO_TEAMMATE_INFO_MODE = 7,
+    HUD_LAYOUT_COMBO_DRIVER_ICON = 8,
+    HUD_LAYOUT_COMBO_MINIMAP_ICON_AUTO_SCALE = 9,
+    HUD_LAYOUT_COMBO_MINIMAP_TYPE = 10,
+    HUD_LAYOUT_COMBO_MINIMAP_AUTO_ROTATE = 11,
+};
+
+enum HudLayoutSliderKind : uint64_t {
+    HUD_LAYOUT_SLIDER_GLOBAL_SCALE = 0,
+    HUD_LAYOUT_SLIDER_SAFE_WIDTH = 1,
+    HUD_LAYOUT_SLIDER_SAFE_HEIGHT = 2,
+    HUD_LAYOUT_SLIDER_POS_X = 3,
+    HUD_LAYOUT_SLIDER_POS_Y = 4,
+    HUD_LAYOUT_SLIDER_ELEM_SCALE = 5,
+    HUD_LAYOUT_SLIDER_MINIMAP_RADIUS = 6,
+    HUD_LAYOUT_SLIDER_MINIMAP_ICON_SIZE = 7,
+    HUD_LAYOUT_SLIDER_MINIMAP_BG_OPACITY = 8,
 };
 
 struct GameplayMenuState {
     void* currentScreen = nullptr;
     bool inFovSubmenu = false;
     bool inHudMotionSubmenu = false;
+    int activeHudElemSubmenu = -1; // -1 = none; 0..HUD_ELEM_COUNT-1 = inside that element's submenu
     bool suppressSliderCb = false;
     bool suppressToggleCb = false;
+    bool suppressLayoutCb = false;
     void* activeCustomHoverCtrl = nullptr;
     void* lastHoverSoundGroup = nullptr;
     ULONGLONG lastHoverLeaveTick = 0;
@@ -222,12 +279,62 @@ struct GameplayMenuState {
     void* hudMotionRollToggle = nullptr;
     bool savedHudMotionRoll = kHudMotionRollDefault;
 
+    // HUD Layout global controls (live on main OSD tab) & per-element submenu widgets
+    void* hudLayoutBackBtn = nullptr;
+    void* hudLayoutResetBtn = nullptr;
+    void* hudLayoutEnabledToggle = nullptr;
+    void* hudLayoutGlobalScaleSlider = nullptr;
+    void* hudLayoutSafeWidthSlider = nullptr;
+    void* hudLayoutSafeHeightSlider = nullptr;
+    void* hudLayoutOverlapToggle = nullptr;
+    void* hudLayoutPreviewCombo = nullptr;
+    void* hudLayoutAnchorCombo = nullptr;
+    void* hudLayoutAlignCombo = nullptr;
+    void* hudLayoutAlignRow = nullptr;
+    void* hudLayoutTimingAlignCombo = nullptr;
+    void* hudLayoutTimingAlignRow = nullptr;
+    void* hudLayoutMirrorCombo = nullptr;
+    void* hudLayoutMirrorRow = nullptr;
+    void* hudLayoutTeammateInfoCombo = nullptr;
+    void* hudLayoutTeammateInfoRow = nullptr;
+    void* hudLayoutDriverIconCombo = nullptr;
+    void* hudLayoutDriverIconRow = nullptr;
+    void* hudLayoutPosXSlider = nullptr;
+    void* hudLayoutPosYSlider = nullptr;
+    void* hudLayoutElemScaleSlider = nullptr;
+    void* hudLayoutMinimapRadiusSlider = nullptr;
+    void* hudLayoutMinimapRadiusRow = nullptr;
+    void* hudLayoutMinimapIconSizeSlider = nullptr;
+    void* hudLayoutMinimapIconSizeRow = nullptr;
+    void* hudLayoutMinimapIconAutoScaleToggle = nullptr;
+    void* hudLayoutMinimapIconAutoScaleRow = nullptr;
+    void* hudLayoutMinimapTypeCombo = nullptr;
+    void* hudLayoutMinimapTypeRow = nullptr;
+    void* hudLayoutMinimapAutoRotateToggle = nullptr;
+    void* hudLayoutMinimapAutoRotateRow = nullptr;
+    void* hudLayoutMinimapBgOpacitySlider = nullptr;
+    void* hudLayoutMinimapBgOpacityRow = nullptr;
+    void* hudElemSubmenuBtns[HUD_ELEM_COUNT] = {};
+    void* hudElemVanillaToggleRow[HUD_ELEM_COUNT] = {};
+    void* hudLayoutBackRow = nullptr;
+    void* hudLayoutElemScaleRow = nullptr;
+    void* hudLayoutResetRow = nullptr;
+    std::vector<void*> hudElemSharedRows;
+    std::vector<void*> hudElemSharedWidgets;
+    int selectedHudElement = 0;
+    int hoveredHudElem = -1;
+    bool previewCurrentlyShown = false;
+    float lastPreviewAspect = 0.0f;
+    HudLayoutSettings savedHudLayout{};
+
     void Reset(void* screen) {
         currentScreen = screen;
         inFovSubmenu = false;
         inHudMotionSubmenu = false;
+        activeHudElemSubmenu = -1;
         suppressSliderCb = false;
         suppressToggleCb = false;
+        suppressLayoutCb = false;
         activeCustomHoverCtrl = nullptr;
         lastHoverSoundGroup = nullptr;
         lastHoverLeaveTick = 0;
@@ -259,6 +366,55 @@ struct GameplayMenuState {
         }
         hudMotionRollToggle = nullptr;
         savedHudMotionRoll = kHudMotionRollDefault;
+
+        hudLayoutBackBtn = nullptr;
+        hudLayoutResetBtn = nullptr;
+        hudLayoutEnabledToggle = nullptr;
+        hudLayoutGlobalScaleSlider = nullptr;
+        hudLayoutSafeWidthSlider = nullptr;
+        hudLayoutSafeHeightSlider = nullptr;
+        hudLayoutOverlapToggle = nullptr;
+        hudLayoutPreviewCombo = nullptr;
+        hudLayoutAnchorCombo = nullptr;
+        hudLayoutAlignCombo = nullptr;
+        hudLayoutAlignRow = nullptr;
+        hudLayoutTimingAlignCombo = nullptr;
+        hudLayoutTimingAlignRow = nullptr;
+        hudLayoutMirrorCombo = nullptr;
+        hudLayoutMirrorRow = nullptr;
+        hudLayoutTeammateInfoCombo = nullptr;
+        hudLayoutTeammateInfoRow = nullptr;
+        hudLayoutDriverIconCombo = nullptr;
+        hudLayoutDriverIconRow = nullptr;
+        hudLayoutPosXSlider = nullptr;
+        hudLayoutPosYSlider = nullptr;
+        hudLayoutElemScaleSlider = nullptr;
+        hudLayoutMinimapRadiusSlider = nullptr;
+        hudLayoutMinimapRadiusRow = nullptr;
+        hudLayoutMinimapIconSizeSlider = nullptr;
+        hudLayoutMinimapIconSizeRow = nullptr;
+        hudLayoutMinimapIconAutoScaleToggle = nullptr;
+        hudLayoutMinimapIconAutoScaleRow = nullptr;
+        hudLayoutMinimapTypeCombo = nullptr;
+        hudLayoutMinimapTypeRow = nullptr;
+        hudLayoutMinimapAutoRotateToggle = nullptr;
+        hudLayoutMinimapAutoRotateRow = nullptr;
+        hudLayoutMinimapBgOpacitySlider = nullptr;
+        hudLayoutMinimapBgOpacityRow = nullptr;
+        hudLayoutBackRow = nullptr;
+        hudLayoutElemScaleRow = nullptr;
+        hudLayoutResetRow = nullptr;
+        for (int i = 0; i < HUD_ELEM_COUNT; ++i) {
+            hudElemSubmenuBtns[i] = nullptr;
+            hudElemVanillaToggleRow[i] = nullptr;
+        }
+        hudElemSharedRows.clear();
+        hudElemSharedWidgets.clear();
+        selectedHudElement = 0;
+        hoveredHudElem = -1;
+        previewCurrentlyShown = false;
+        lastPreviewAspect = 0.0f;
+        savedHudLayout.ResetToDefaults();
     }
 };
 
@@ -267,6 +423,8 @@ GameplayMenuState g_ui;
 
 // Static CmuiFunc vtables living in our DLL (no heap lifetime issues)
 CmuiFuncVtable g_fovFormatterVtable{};
+CmuiFuncVtable g_hudPosFormatterVtable{};
+CmuiFuncVtable g_hudScaleFormatterVtable{};
 CmuiFuncVtable g_gameplayRowSpyVtable{};
 CmuiFuncVtable g_fovSubmenuBtnFactoryVtable{};
 CmuiFuncVtable g_backBtnFactoryVtable{};
@@ -276,6 +434,7 @@ CmuiFuncVtable g_closeSubmenuClickVtable{};
 CmuiFuncVtable g_camSliderChangedVtable{};
 
 CmuiFuncVtable g_osdRowSpyVtable{};
+CmuiFuncVtable g_osdMovedToggleSpyVtable{};
 CmuiFuncVtable g_hudMotionBtnFactoryVtable{};
 CmuiFuncVtable g_hudMotionBackBtnFactoryVtable{};
 CmuiFuncVtable g_hudMotionSliderFactoryVtable{};
@@ -285,6 +444,18 @@ CmuiFuncVtable g_hudMotionSliderChangedVtable{};
 CmuiFuncVtable g_hudMotionRollChangedVtable{};
 CmuiFuncVtable g_hudMotionRollPostCreateVtable{};
 CmuiFuncVtable g_hudMotionRollSpyVtable{};
+
+CmuiFuncVtable g_hudElemBtnFactoryVtable{};
+CmuiFuncVtable g_hudLayoutBackBtnFactoryVtable{};
+CmuiFuncVtable g_hudLayoutResetBtnFactoryVtable{};
+CmuiFuncVtable g_hudLayoutComboFactoryVtable{};
+CmuiFuncVtable g_hudLayoutSliderFactoryVtable{};
+CmuiFuncVtable g_openHudElemClickVtable{};
+CmuiFuncVtable g_closeHudElemClickVtable{};
+CmuiFuncVtable g_resetHudLayoutElemClickVtable{};
+CmuiFuncVtable g_hudLayoutComboChangedVtable{};
+CmuiFuncVtable g_hudLayoutSliderChangedVtable{};
+
 CmuiFuncVtable g_customHoverInfoVtable{};
 CmuiFuncVtable g_customNavWrapVtable{};
 
@@ -292,8 +463,8 @@ void CopyCapture2(void* dst, const void* src) {
     std::memcpy(dst, src, 16);
 }
 
-void CopyCapture4(void* dst, const void* src) {
-    std::memcpy(dst, src, 32);
+void CopyCapture5(void* dst, const void* src) {
+    std::memcpy(dst, src, 40);
 }
 
 void NoopDestroy(void*) {}
@@ -318,6 +489,41 @@ bool SafeReadI32(uintptr_t addr, int32_t* outVal) {
         *outVal = 0;
         return false;
     }
+}
+
+bool SafeWriteFloat(uintptr_t addr, float val) {
+    if (!addr) return false;
+    __try {
+        *reinterpret_cast<float*>(addr) = val;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+EngineUiString* Hook_HudPosFormatterInvoke(EngineUiString* outStr, void* /*capture*/, const float* valPtr) {
+    outStr->size = 0;
+    outStr->cap = 15;
+    outStr->buf[0] = '\0';
+    float v = valPtr ? *valPtr : 0.0f;
+    if (std::fabs(v) < 0.05f) v = 0.0f; // avoid "-0.0"
+    int n = std::snprintf(outStr->buf, sizeof(outStr->buf), "%.1f", v);
+    if (n > 0) {
+        outStr->size = static_cast<uint64_t>(std::min<int>(n, 15));
+    }
+    return outStr;
+}
+
+EngineUiString* Hook_HudScaleFormatterInvoke(EngineUiString* outStr, void* /*capture*/, const float* valPtr) {
+    outStr->size = 0;
+    outStr->cap = 15;
+    outStr->buf[0] = '\0';
+    float v = valPtr ? std::round(*valPtr) : 100.0f;
+    int n = std::snprintf(outStr->buf, sizeof(outStr->buf), "%.0f%%", v);
+    if (n > 0) {
+        outStr->size = static_cast<uint64_t>(std::min<int>(n, 15));
+    }
+    return outStr;
 }
 
 bool SafeReadScreenInfoPanels(void* screen, void** outPanel, void** outLabel) {
@@ -383,6 +589,46 @@ void BindCustomNavWrap(void* widget, NavWrapMode mode) {
     reinterpret_cast<FnSetOnNavigate>(g_exeBase + kRvaFocusNodeSetOnNavigate)(focusNode, &navCb);
 }
 
+bool IsOsdTabActive(void* screen) {
+    if (!screen || screen != g_ui.currentScreen) return false;
+    void* tabMgr = nullptr;
+    int32_t tabIdx = -1;
+    if (SafeReadPtr(reinterpret_cast<uintptr_t>(screen) + kOffScreenTabMgr, &tabMgr) && tabMgr &&
+        SafeReadI32(reinterpret_cast<uintptr_t>(tabMgr) + kOffTabMgrActiveTab, &tabIdx)) {
+        return tabIdx == kTabIdxOsd;
+    }
+    return false;
+}
+
+bool ShouldShowHudLayoutPreview(void* screen) {
+    return screen && screen == g_ui.currentScreen && !g_ui.inHudMotionSubmenu && IsOsdTabActive(screen);
+}
+
+int GetCurrentPreviewSlot() {
+    if (g_ui.activeHudElemSubmenu >= 0 && g_ui.activeHudElemSubmenu < HUD_ELEM_COUNT) {
+        return g_ui.activeHudElemSubmenu;
+    }
+    if (g_ui.hoveredHudElem >= 0 && g_ui.hoveredHudElem < HUD_ELEM_COUNT) {
+        return g_ui.hoveredHudElem;
+    }
+    return -1;
+}
+
+void* GetActiveHudElemLastVisibleWidget() {
+    if (g_ui.activeHudElemSubmenu == HUD_ELEM_TEAMMATE_INFO) {
+        const auto tmMode = GetSettings().hudLayout.teammateInfoMode;
+        if (tmMode != HUD_TEAMMATE_FLOATING) {
+            if (tmMode != HUD_TEAMMATE_OFF && g_ui.hudLayoutDriverIconCombo) {
+                return g_ui.hudLayoutDriverIconCombo;
+            }
+            if (g_ui.hudLayoutTeammateInfoCombo) {
+                return g_ui.hudLayoutTeammateInfoCombo;
+            }
+        }
+    }
+    return !g_ui.hudElemSharedWidgets.empty() ? g_ui.hudElemSharedWidgets.back() : nullptr;
+}
+
 uint8_t Hook_CustomNavWrap(void* capture, const int32_t* pDirX, const int32_t* pDirY) {
     (void)pDirX;
     if (!capture || !pDirY) return 0;
@@ -394,7 +640,7 @@ uint8_t Hook_CustomNavWrap(void* capture, const int32_t* pDirX, const int32_t* p
     int32_t dirY = *pDirY;
     switch (mode) {
     case NavWrapMode::OsdBottomDown:
-        if (dirY == 1 && !g_ui.inHudMotionSubmenu && !g_ui.osdWidgets.empty()) {
+        if (dirY == 1 && !g_ui.inHudMotionSubmenu && g_ui.activeHudElemSubmenu < 0 && !g_ui.osdWidgets.empty()) {
             SafeFocusAndScrollWidget(screen, g_ui.osdWidgets.front(), 0.0f);
             return 1;
         }
@@ -403,6 +649,20 @@ uint8_t Hook_CustomNavWrap(void* capture, const int32_t* pDirX, const int32_t* p
         if (dirY == -1 && g_ui.inHudMotionSubmenu && !g_ui.hudMotionSubmenuWidgets.empty()) {
             SafeFocusAndScrollWidget(screen, g_ui.hudMotionSubmenuWidgets.back(), 1.0f);
             return 1;
+        }
+        break;
+    case NavWrapMode::HudMotionTailDown:
+        if (dirY == 1 && g_ui.inHudMotionSubmenu && !g_ui.hudMotionSubmenuWidgets.empty()) {
+            SafeFocusAndScrollWidget(screen, g_ui.hudMotionSubmenuWidgets.front(), 0.0f);
+            return 1;
+        }
+        break;
+    case NavWrapMode::HudLayoutBackUp:
+        if (dirY == -1 && g_ui.activeHudElemSubmenu >= 0) {
+            if (void* lastW = GetActiveHudElemLastVisibleWidget()) {
+                SafeFocusAndScrollWidget(screen, lastW, 1.0f);
+                return 1;
+            }
         }
         break;
     case NavWrapMode::GameplayBottomDown:
@@ -429,17 +689,25 @@ uint8_t Hook_SmartUpWrap(void* capture, const int32_t* pDirX, const int32_t* pDi
         if (SafeReadPtr(reinterpret_cast<uintptr_t>(capture), &block) && block &&
             SafeReadPtr(reinterpret_cast<uintptr_t>(block), &screen) && screen == g_ui.currentScreen &&
             SafeReadPtr(reinterpret_cast<uintptr_t>(block) + sizeof(void*), &origTarget)) {
-            void* osdTailWidget = g_ui.hudMotionRollToggle
-                                      ? g_ui.hudMotionRollToggle
-                                      : g_ui.hudMotionSliders[HUD_MOTION_COUNT - 1];
+            void* osdTailWidget = g_ui.hudLayoutResetBtn
+                                      ? g_ui.hudLayoutResetBtn
+                                      : (g_ui.hudMotionRollToggle
+                                             ? g_ui.hudMotionRollToggle
+                                             : g_ui.hudMotionSliders[HUD_MOTION_COUNT - 1]);
             if (origTarget == osdTailWidget) {
-                if (!g_ui.inHudMotionSubmenu && !g_ui.osdWidgets.empty()) {
+                if (!g_ui.inHudMotionSubmenu && g_ui.activeHudElemSubmenu < 0 && !g_ui.osdWidgets.empty()) {
                     SafeFocusAndScrollWidget(screen, g_ui.osdWidgets.back(), 1.0f);
                     return 1;
                 }
                 if (g_ui.inHudMotionSubmenu && !g_ui.hudMotionSubmenuWidgets.empty()) {
                     SafeFocusAndScrollWidget(screen, g_ui.hudMotionSubmenuWidgets.back(), 1.0f);
                     return 1;
+                }
+                if (g_ui.activeHudElemSubmenu >= 0) {
+                    if (void* lastW = GetActiveHudElemLastVisibleWidget()) {
+                        SafeFocusAndScrollWidget(screen, lastW, 1.0f);
+                        return 1;
+                    }
                 }
             } else if (origTarget == g_ui.cameraSliders[CAM_COUNT - 1]) {
                 if (!g_ui.inFovSubmenu && !g_ui.gameplayWidgets.empty()) {
@@ -465,6 +733,10 @@ uint8_t Hook_SmartDownWrap(void* capture, const int32_t* pDirX, const int32_t* p
             SafeReadPtr(reinterpret_cast<uintptr_t>(block), &screen) && screen == g_ui.currentScreen &&
             SafeReadPtr(reinterpret_cast<uintptr_t>(block) + sizeof(void*), &origTarget)) {
             if (!g_ui.osdWidgets.empty() && origTarget == g_ui.osdWidgets.front()) {
+                if (g_ui.activeHudElemSubmenu >= 0 && !g_ui.hudElemSharedWidgets.empty()) {
+                    SafeFocusAndScrollWidget(screen, g_ui.hudElemSharedWidgets.front(), 0.0f);
+                    return 1;
+                }
                 if (g_ui.inHudMotionSubmenu && !g_ui.hudMotionSubmenuWidgets.empty()) {
                     SafeFocusAndScrollWidget(screen, g_ui.hudMotionSubmenuWidgets.front(), 0.0f);
                     return 1;
@@ -485,6 +757,25 @@ uint8_t Hook_SmartDownWrap(void* capture, const int32_t* pDirX, const int32_t* p
     return reinterpret_cast<FnOnNavigateInvoke>(g_exeBase + kRvaOrigSmartDownWrapInvoke)(capture, pDirX, pDirY);
 }
 
+void RefreshHudLayoutPreview(void* screen, int selectedSlot, int editedSlot = -1, HudEditAxis axis = HUD_EDIT_AXIS_BOTH) {
+    g_ui.previewCurrentlyShown = true;
+    g_ui.lastPreviewAspect = GetHudViewportAspectRatio();
+    UpdateHudLayoutPreview(screen, GetSettings().hudLayout, selectedSlot, editedSlot, axis);
+}
+
+void SetWidgetLabelText(void* widget, uintptr_t labelFieldOffset, const char* text) {
+    if (!widget || !text || g_exeBase == 0) return;
+    auto fnGetRoot = reinterpret_cast<FnGetRootElement>(g_exeBase + kRvaGetRootElement);
+    auto fnSetText = reinterpret_cast<FnSetWidgetText>(g_exeBase + kRvaSetWidgetText);
+    uint64_t rootBuf[8] = {};
+    void** rootSlot = fnGetRoot(widget, reinterpret_cast<void**>(rootBuf));
+    void* labelObj = nullptr;
+    SafeReadPtr(reinterpret_cast<uintptr_t>(widget) + labelFieldOffset, &labelObj);
+    if (rootSlot && *rootSlot && labelObj) {
+        fnSetText(*rootSlot, labelObj, text);
+    }
+}
+
 void MoveWidgetEntry(WidgetEntry& dst, WidgetEntry& src) {
     dst.widgetType = src.widgetType;
     dst.pad = src.pad;
@@ -500,6 +791,13 @@ void MoveWidgetEntry(WidgetEntry& dst, WidgetEntry& src) {
     }
 }
 
+// previewTag values stored in Hook_CustomHoverInfo capture[4]:
+//   -1         : leave HUD preview highlight unchanged
+//   -2         : clear element highlight back to global overview on OSD tab
+//   0..12      : highlight that HudElementSlot live in the OSD tab preview
+constexpr int kPreviewHoverLeave = -1;
+constexpr int kPreviewHoverOverview = -2;
+
 void Hook_CustomHoverInfo(void* capture, const uint32_t* focusStatePtr) {
     if (!capture || !focusStatePtr || g_exeBase == 0) return;
     auto* cap = reinterpret_cast<const uint64_t*>(capture);
@@ -507,6 +805,7 @@ void Hook_CustomHoverInfo(void* capture, const uint32_t* focusStatePtr) {
     const char* text = reinterpret_cast<const char*>(cap[1]);
     void* ctrl = reinterpret_cast<void*>(cap[2]);
     void* group = cap[3] ? reinterpret_cast<void*>(cap[3]) : ctrl;
+    const int previewTag = static_cast<int>(static_cast<int64_t>(cap[4]));
     if (!screen) return;
 
     void* infoPanel = nullptr;
@@ -529,6 +828,21 @@ void Hook_CustomHoverInfo(void* capture, const uint32_t* focusStatePtr) {
             }
         }
         fnVis(infoPanel, 1);
+
+        if (g_ui.activeHudElemSubmenu < 0 && ShouldShowHudLayoutPreview(screen)) {
+            if (previewTag >= 0 && previewTag < HUD_ELEM_COUNT) {
+                if (g_ui.hoveredHudElem != previewTag || !g_ui.previewCurrentlyShown) {
+                    g_ui.hoveredHudElem = previewTag;
+                    g_ui.selectedHudElement = previewTag;
+                    RefreshHudLayoutPreview(screen, previewTag);
+                }
+            } else if (previewTag == kPreviewHoverOverview) {
+                if (g_ui.hoveredHudElem != -1 || !g_ui.previewCurrentlyShown) {
+                    g_ui.hoveredHudElem = -1;
+                    RefreshHudLayoutPreview(screen, -1);
+                }
+            }
+        }
     } else if (state == 1u) {
         g_ui.lastHoverLeaveTick = GetTickCount64();
         if (g_ui.activeCustomHoverCtrl == nullptr || g_ui.activeCustomHoverCtrl == ctrl) {
@@ -549,7 +863,8 @@ bool HasHoverCallbackSlot(void* ctrl) {
     return reinterpret_cast<uintptr_t>(setHoverFn) == (g_exeBase + kRvaSetHoverCallback);
 }
 
-void BindCustomHoverInfo(void* screen, void* widget, const char* infoText, void* groupWidget = nullptr) {
+void BindCustomHoverInfo(void* screen, void* widget, const char* infoText,
+                         void* groupWidget = nullptr, int previewTag = kPreviewHoverLeave) {
     if (!screen || !widget || !infoText || !HasHoverCallbackSlot(widget)) return;
     CmuiFunc hoverCb{};
     hoverCb.vtable = &g_customHoverInfoVtable;
@@ -557,13 +872,15 @@ void BindCustomHoverInfo(void* screen, void* widget, const char* infoText, void*
     hoverCb.capture[1] = reinterpret_cast<uint64_t>(infoText);
     hoverCb.capture[2] = reinterpret_cast<uint64_t>(widget);
     hoverCb.capture[3] = reinterpret_cast<uint64_t>(groupWidget ? groupWidget : widget);
+    hoverCb.capture[4] = static_cast<uint64_t>(static_cast<int64_t>(previewTag));
     auto** vt = *reinterpret_cast<void***>(widget);
     if (vt && vt[kVtableSlotSetHoverCb]) {
         reinterpret_cast<FnSetHoverCallback>(vt[kVtableSlotSetHoverCb])(widget, &hoverCb);
     }
 }
 
-void BindSliderChildrenCustomHoverInfo(void* screen, void* slider, const char* infoText) {
+void BindSliderChildrenCustomHoverInfo(void* screen, void* slider, const char* infoText,
+                                       int previewTag = kPreviewHoverLeave) {
     if (!screen || !slider || !infoText) return;
     void* prevArrow = nullptr;
     void* nextArrow = nullptr;
@@ -591,17 +908,21 @@ void BindSliderChildrenCustomHoverInfo(void* screen, void* slider, const char* i
             }
         }
         if (!dup && HasHoverCallbackSlot(child)) {
-            BindCustomHoverInfo(screen, child, infoText, slider);
+            BindCustomHoverInfo(screen, child, infoText, slider, previewTag);
         }
     }
 }
 
-void SetRowVisibleAndEnabled(void* rowElem, bool show) {
+void SetRowVisibleAndEnabledState(void* rowElem, bool visible, bool enabled) {
     if (!rowElem) return;
     auto fnVis = reinterpret_cast<FnUiSetBool>(g_exeBase + kRvaUiSetVisible);
     auto fnEn = reinterpret_cast<FnUiSetBool>(g_exeBase + kRvaUiSetEnabled);
-    fnVis(rowElem, show ? 1 : 0);
-    fnEn(rowElem, show ? 1 : 0);
+    fnVis(rowElem, visible ? 1 : 0);
+    fnEn(rowElem, enabled ? 1 : 0);
+}
+
+void SetRowVisibleAndEnabled(void* rowElem, bool show) {
+    SetRowVisibleAndEnabledState(rowElem, show, show);
 }
 
 void SnapshotSavedFovs() {
@@ -615,6 +936,323 @@ void SnapshotSavedFovs() {
         g_ui.savedHudMotion[i] = cfg.hudMotion[i];
     }
     g_ui.savedHudMotionRoll = cfg.hudMotionRoll;
+    g_ui.savedHudLayout = cfg.hudLayout;
+}
+
+bool HudElementLayoutDiffers(const HudElementLayout& a, const HudElementLayout& b) {
+    if (a.customized != b.customized) return true;
+    if (!a.customized) return false;
+    return (a.anchor != b.anchor) ||
+           (a.align != b.align) ||
+           (a.mirror != b.mirror) ||
+           (std::fabs(a.x - b.x) >= 0.05f) ||
+           (std::fabs(a.y - b.y) >= 0.05f) ||
+           (std::fabs(a.scalePct - b.scalePct) >= 0.5f);
+}
+
+bool HasHudLayoutUnsavedChanges() {
+    const auto& cur = GetSettings().hudLayout;
+    const auto& sav = g_ui.savedHudLayout;
+    if (cur.enabled != sav.enabled) return true;
+    if (std::fabs(cur.globalScalePct - sav.globalScalePct) >= 0.5f) return true;
+    if (std::fabs(cur.safeZoneWidthPct - sav.safeZoneWidthPct) >= 0.5f) return true;
+    if (std::fabs(cur.safeZoneHeightPct - sav.safeZoneHeightPct) >= 0.5f) return true;
+    if (std::fabs(cur.minimapRadiusPct - sav.minimapRadiusPct) >= 0.5f) return true;
+    if (std::fabs(cur.minimapIconSizePct - sav.minimapIconSizePct) >= 0.5f) return true;
+    if (cur.minimapIconAutoScale != sav.minimapIconAutoScale) return true;
+    if (cur.minimapType != sav.minimapType) return true;
+    if (cur.minimapAutoRotate != sav.minimapAutoRotate) return true;
+    if (std::fabs(cur.minimapBgOpacityPct - sav.minimapBgOpacityPct) >= 0.5f) return true;
+    if (cur.preventOverlap != sav.preventOverlap) return true;
+    if (cur.previewMode != sav.previewMode) return true;
+    if (cur.teammateInfoMode != sav.teammateInfoMode) return true;
+    if (cur.driverIconMode != sav.driverIconMode) return true;
+    for (int i = 0; i < HUD_ELEM_COUNT; ++i) {
+        if (HudElementLayoutDiffers(cur.elements[i], sav.elements[i])) return true;
+    }
+    return false;
+}
+
+uint8_t TimingAlignToComboIdx(HudContentAlign a) {
+    switch (a) {
+        case HUD_ALIGN_AUTO:        return 0u;
+        case HUD_ALIGN_LEFT:        return 1u;
+        case HUD_ALIGN_CENTER:      return 2u;
+        case HUD_ALIGN_CENTER_LINE: return 3u;
+        case HUD_ALIGN_RIGHT:       return 4u;
+        default:                    return 0u;
+    }
+}
+
+HudContentAlign ComboIdxToTimingAlign(uint8_t idx) {
+    switch (idx) {
+        case 0u: return HUD_ALIGN_AUTO;
+        case 1u: return HUD_ALIGN_LEFT;
+        case 2u: return HUD_ALIGN_CENTER;
+        case 3u: return HUD_ALIGN_CENTER_LINE;
+        case 4u: return HUD_ALIGN_RIGHT;
+        default: return HUD_ALIGN_AUTO;
+    }
+}
+
+void HideConditionalHudElemRows() {
+    void* const condRows[] = {
+        g_ui.hudLayoutAlignRow,
+        g_ui.hudLayoutTimingAlignRow,
+        g_ui.hudLayoutMirrorRow,
+        g_ui.hudLayoutTeammateInfoRow,
+        g_ui.hudLayoutDriverIconRow,
+        g_ui.hudLayoutMinimapTypeRow,
+        g_ui.hudLayoutMinimapAutoRotateRow,
+        g_ui.hudLayoutMinimapBgOpacityRow,
+        g_ui.hudLayoutMinimapRadiusRow,
+        g_ui.hudLayoutMinimapIconSizeRow,
+        g_ui.hudLayoutMinimapIconAutoScaleRow,
+    };
+    for (void* row : condRows) {
+        if (row) SetRowVisibleAndEnabled(row, false);
+    }
+}
+
+void RefreshActiveHudElemSubmenuVisibility() {
+    const auto& hl = GetSettings().hudLayout;
+    const bool isFloating = (hl.teammateInfoMode == HUD_TEAMMATE_FLOATING);
+    if (g_ui.activeHudElemSubmenu >= 0) {
+        const int slot = g_ui.activeHudElemSubmenu;
+        const bool isProximity = (slot == HUD_ELEM_PROXIMITY);
+        const bool showElemPosRows = !isProximity && ((slot != HUD_ELEM_TEAMMATE_INFO) || isFloating);
+        const bool showScaleAndReset = isProximity || ((slot != HUD_ELEM_TEAMMATE_INFO) || isFloating);
+        for (void* row : g_ui.hudElemSharedRows) {
+            if (row == g_ui.hudLayoutBackRow) {
+                SetRowVisibleAndEnabled(row, true);
+            } else if (row == g_ui.hudLayoutElemScaleRow || row == g_ui.hudLayoutResetRow) {
+                SetRowVisibleAndEnabled(row, showScaleAndReset);
+            } else {
+                SetRowVisibleAndEnabled(row, showElemPosRows);
+            }
+        }
+        const HudSlotAlignKind ak = GetHudSlotAlignKind(slot);
+        if (g_ui.hudLayoutAlignRow) {
+            SetRowVisibleAndEnabled(g_ui.hudLayoutAlignRow, showElemPosRows && ak == HUD_ALIGN_KIND_ALIGN);
+        }
+        if (g_ui.hudLayoutTimingAlignRow) {
+            SetRowVisibleAndEnabled(g_ui.hudLayoutTimingAlignRow, showElemPosRows && ak == HUD_ALIGN_KIND_TIMING);
+        }
+        if (g_ui.hudLayoutMirrorRow) {
+            SetRowVisibleAndEnabled(g_ui.hudLayoutMirrorRow, showElemPosRows && ak == HUD_ALIGN_KIND_MIRROR);
+        }
+        if (g_ui.hudLayoutTeammateInfoRow) {
+            const bool showTmMode = (slot == HUD_ELEM_RACE_POSITIONS ||
+                                     slot == HUD_ELEM_TEAMMATE_CONTROLS ||
+                                     slot == HUD_ELEM_TEAMMATE_INFO);
+            SetRowVisibleAndEnabled(g_ui.hudLayoutTeammateInfoRow, showTmMode);
+        }
+        if (g_ui.hudLayoutDriverIconRow) {
+            const bool showDrvIcon = (slot == HUD_ELEM_RACE_POSITIONS) ||
+                                     (slot == HUD_ELEM_TEAMMATE_INFO && hl.teammateInfoMode != HUD_TEAMMATE_OFF);
+            SetRowVisibleAndEnabled(g_ui.hudLayoutDriverIconRow, showDrvIcon);
+        }
+        const bool isMinimap = (slot == HUD_ELEM_MINIMAP);
+        const bool isFullView = (hl.minimapType == HUD_MINIMAP_TYPE_FULL_VIEW);
+        if (g_ui.hudLayoutMinimapTypeRow) {
+            SetRowVisibleAndEnabled(g_ui.hudLayoutMinimapTypeRow, isMinimap);
+        }
+        if (g_ui.hudLayoutMinimapAutoRotateRow) {
+            SetRowVisibleAndEnabledState(g_ui.hudLayoutMinimapAutoRotateRow, isMinimap, isMinimap && !isFullView);
+        }
+        if (g_ui.hudLayoutMinimapBgOpacityRow) {
+            SetRowVisibleAndEnabled(g_ui.hudLayoutMinimapBgOpacityRow, isMinimap);
+        }
+        if (g_ui.hudLayoutMinimapRadiusRow) {
+            SetRowVisibleAndEnabled(g_ui.hudLayoutMinimapRadiusRow, isMinimap && !isFullView);
+        }
+        if (g_ui.hudLayoutMinimapIconSizeRow) {
+            SetRowVisibleAndEnabled(g_ui.hudLayoutMinimapIconSizeRow, isMinimap);
+        }
+        if (g_ui.hudLayoutMinimapIconAutoScaleRow) {
+            SetRowVisibleAndEnabled(g_ui.hudLayoutMinimapIconAutoScaleRow, isMinimap);
+        }
+    }
+}
+
+void UpdateHudLayoutChangedDots() {
+    if (g_exeBase == 0) return;
+    auto fnDot = reinterpret_cast<FnUiSetBool>(g_exeBase + kRvaSetChangedOptionVis);
+    const auto& cur = GetSettings().hudLayout;
+    const auto& sav = g_ui.savedHudLayout;
+    const int slot = std::clamp(g_ui.selectedHudElement, 0, HUD_ELEM_COUNT - 1);
+    const auto& curEl = cur.elements[slot];
+    const auto& savEl = sav.elements[slot];
+
+    if (g_ui.hudLayoutEnabledToggle) {
+        fnDot(g_ui.hudLayoutEnabledToggle, (cur.enabled != sav.enabled) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutGlobalScaleSlider) {
+        fnDot(g_ui.hudLayoutGlobalScaleSlider, (std::fabs(cur.globalScalePct - sav.globalScalePct) >= 0.5f) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutSafeWidthSlider) {
+        fnDot(g_ui.hudLayoutSafeWidthSlider, (std::fabs(cur.safeZoneWidthPct - sav.safeZoneWidthPct) >= 0.5f) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutSafeHeightSlider) {
+        fnDot(g_ui.hudLayoutSafeHeightSlider, (std::fabs(cur.safeZoneHeightPct - sav.safeZoneHeightPct) >= 0.5f) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutOverlapToggle) {
+        fnDot(g_ui.hudLayoutOverlapToggle, (cur.preventOverlap != sav.preventOverlap) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutPreviewCombo) {
+        fnDot(g_ui.hudLayoutPreviewCombo, (cur.previewMode != sav.previewMode) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutAnchorCombo) {
+        bool diff = (curEl.customized != savEl.customized) || (curEl.anchor != savEl.anchor);
+        fnDot(g_ui.hudLayoutAnchorCombo, diff ? 1 : 0);
+    }
+    if (g_ui.hudLayoutAlignCombo) {
+        bool diff = (curEl.customized != savEl.customized) || (curEl.align != savEl.align);
+        fnDot(g_ui.hudLayoutAlignCombo, diff ? 1 : 0);
+    }
+    if (g_ui.hudLayoutTimingAlignCombo) {
+        bool diff = (curEl.customized != savEl.customized) || (curEl.align != savEl.align);
+        fnDot(g_ui.hudLayoutTimingAlignCombo, diff ? 1 : 0);
+    }
+    if (g_ui.hudLayoutMirrorCombo) {
+        bool diff = (curEl.customized != savEl.customized) || (curEl.mirror != savEl.mirror);
+        fnDot(g_ui.hudLayoutMirrorCombo, diff ? 1 : 0);
+    }
+    if (g_ui.hudLayoutTeammateInfoCombo) {
+        fnDot(g_ui.hudLayoutTeammateInfoCombo, (cur.teammateInfoMode != sav.teammateInfoMode) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutDriverIconCombo) {
+        fnDot(g_ui.hudLayoutDriverIconCombo, (cur.driverIconMode != sav.driverIconMode) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutPosXSlider) {
+        bool diff = (curEl.customized != savEl.customized) || (std::fabs(curEl.x - savEl.x) >= 0.05f);
+        fnDot(g_ui.hudLayoutPosXSlider, diff ? 1 : 0);
+    }
+    if (g_ui.hudLayoutPosYSlider) {
+        bool diff = (curEl.customized != savEl.customized) || (std::fabs(curEl.y - savEl.y) >= 0.05f);
+        fnDot(g_ui.hudLayoutPosYSlider, diff ? 1 : 0);
+    }
+    if (g_ui.hudLayoutElemScaleSlider) {
+        bool diff = (curEl.customized != savEl.customized) || (std::fabs(curEl.scalePct - savEl.scalePct) >= 0.5f);
+        fnDot(g_ui.hudLayoutElemScaleSlider, diff ? 1 : 0);
+    }
+    if (g_ui.hudLayoutMinimapRadiusSlider) {
+        fnDot(g_ui.hudLayoutMinimapRadiusSlider, (std::fabs(cur.minimapRadiusPct - sav.minimapRadiusPct) >= 0.5f) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutMinimapIconSizeSlider) {
+        fnDot(g_ui.hudLayoutMinimapIconSizeSlider, (std::fabs(cur.minimapIconSizePct - sav.minimapIconSizePct) >= 0.5f) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutMinimapIconAutoScaleToggle) {
+        fnDot(g_ui.hudLayoutMinimapIconAutoScaleToggle, (cur.minimapIconAutoScale != sav.minimapIconAutoScale) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutMinimapTypeCombo) {
+        fnDot(g_ui.hudLayoutMinimapTypeCombo, (cur.minimapType != sav.minimapType) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutMinimapAutoRotateToggle) {
+        fnDot(g_ui.hudLayoutMinimapAutoRotateToggle, (cur.minimapAutoRotate != sav.minimapAutoRotate) ? 1 : 0);
+    }
+    if (g_ui.hudLayoutMinimapBgOpacitySlider) {
+        fnDot(g_ui.hudLayoutMinimapBgOpacitySlider, (std::fabs(cur.minimapBgOpacityPct - sav.minimapBgOpacityPct) >= 0.5f) ? 1 : 0);
+    }
+}
+
+void SyncHudLayoutControlsFromSettings(bool refreshPreview, int editedSlot = -1, HudEditAxis editedAxis = HUD_EDIT_AXIS_BOTH) {
+    if (g_exeBase == 0) return;
+    auto fnSetSlider = reinterpret_cast<FnSetSliderValue>(g_exeBase + kRvaSetSliderValue);
+    auto fnSetCombo  = reinterpret_cast<FnSetToggleValue>(g_exeBase + kRvaSetToggleValue);
+
+    auto& hl = GetSettings().hudLayout;
+    const int slot = std::clamp(g_ui.selectedHudElement, 0, HUD_ELEM_COUNT - 1);
+    const auto& el = hl.elements[slot];
+    const float aspect = GetHudViewportAspectRatio();
+
+    float minX = 0.0f, maxX = 178.0f, minY = 0.0f, maxY = 100.0f;
+    GetHudElementSliderBounds(hl, slot, aspect, &minX, &maxX, &minY, &maxY);
+
+    g_ui.suppressLayoutCb = true;
+    if (g_ui.hudLayoutEnabledToggle) {
+        fnSetCombo(g_ui.hudLayoutEnabledToggle, hl.enabled ? 1u : 0u);
+    }
+    if (g_ui.hudLayoutGlobalScaleSlider) {
+        fnSetSlider(g_ui.hudLayoutGlobalScaleSlider, hl.globalScalePct);
+    }
+    if (g_ui.hudLayoutSafeWidthSlider) {
+        fnSetSlider(g_ui.hudLayoutSafeWidthSlider, hl.safeZoneWidthPct);
+    }
+    if (g_ui.hudLayoutSafeHeightSlider) {
+        fnSetSlider(g_ui.hudLayoutSafeHeightSlider, hl.safeZoneHeightPct);
+    }
+    if (g_ui.hudLayoutOverlapToggle) {
+        fnSetCombo(g_ui.hudLayoutOverlapToggle, hl.preventOverlap ? 1u : 0u);
+    }
+    if (g_ui.hudLayoutPreviewCombo) {
+        fnSetCombo(g_ui.hudLayoutPreviewCombo, static_cast<uint8_t>(hl.previewMode));
+    }
+    if (g_ui.hudLayoutAnchorCombo) {
+        fnSetCombo(g_ui.hudLayoutAnchorCombo, static_cast<uint8_t>(el.anchor));
+    }
+    if (g_ui.hudLayoutAlignCombo) {
+        uint8_t aVal = (el.align == HUD_ALIGN_CENTER_LINE) ? static_cast<uint8_t>(HUD_ALIGN_CENTER) : static_cast<uint8_t>(el.align);
+        fnSetCombo(g_ui.hudLayoutAlignCombo, aVal);
+    }
+    if (g_ui.hudLayoutTimingAlignCombo) {
+        fnSetCombo(g_ui.hudLayoutTimingAlignCombo, TimingAlignToComboIdx(el.align));
+    }
+    if (g_ui.hudLayoutMirrorCombo) {
+        fnSetCombo(g_ui.hudLayoutMirrorCombo, static_cast<uint8_t>(el.mirror));
+    }
+    if (g_ui.hudLayoutTeammateInfoCombo) {
+        fnSetCombo(g_ui.hudLayoutTeammateInfoCombo, static_cast<uint8_t>(hl.teammateInfoMode));
+    }
+    if (g_ui.hudLayoutDriverIconCombo) {
+        fnSetCombo(g_ui.hudLayoutDriverIconCombo, static_cast<uint8_t>(hl.driverIconMode));
+    }
+    if (g_ui.hudLayoutPosXSlider) {
+        SafeWriteFloat(reinterpret_cast<uintptr_t>(g_ui.hudLayoutPosXSlider) + kOffSliderMinVal, minX);
+        SafeWriteFloat(reinterpret_cast<uintptr_t>(g_ui.hudLayoutPosXSlider) + kOffSliderMaxVal, maxX);
+        float vx = std::clamp(el.x, minX, maxX);
+        fnSetSlider(g_ui.hudLayoutPosXSlider, vx);
+    }
+    if (g_ui.hudLayoutPosYSlider) {
+        SafeWriteFloat(reinterpret_cast<uintptr_t>(g_ui.hudLayoutPosYSlider) + kOffSliderMinVal, minY);
+        SafeWriteFloat(reinterpret_cast<uintptr_t>(g_ui.hudLayoutPosYSlider) + kOffSliderMaxVal, maxY);
+        float vy = std::clamp(el.y, minY, maxY);
+        fnSetSlider(g_ui.hudLayoutPosYSlider, vy);
+    }
+    if (g_ui.hudLayoutElemScaleSlider) {
+        fnSetSlider(g_ui.hudLayoutElemScaleSlider, el.scalePct);
+    }
+    if (g_ui.hudLayoutMinimapRadiusSlider) {
+        fnSetSlider(g_ui.hudLayoutMinimapRadiusSlider, hl.minimapRadiusPct);
+    }
+    if (g_ui.hudLayoutMinimapIconSizeSlider) {
+        fnSetSlider(g_ui.hudLayoutMinimapIconSizeSlider, hl.minimapIconSizePct);
+    }
+    if (g_ui.hudLayoutMinimapIconAutoScaleToggle) {
+        fnSetCombo(g_ui.hudLayoutMinimapIconAutoScaleToggle, hl.minimapIconAutoScale ? 1u : 0u);
+    }
+    if (g_ui.hudLayoutMinimapTypeCombo) {
+        fnSetCombo(g_ui.hudLayoutMinimapTypeCombo, static_cast<uint8_t>(hl.minimapType));
+    }
+    if (g_ui.hudLayoutMinimapAutoRotateToggle) {
+        fnSetCombo(g_ui.hudLayoutMinimapAutoRotateToggle, hl.minimapAutoRotate ? 1u : 0u);
+    }
+    if (g_ui.hudLayoutMinimapBgOpacitySlider) {
+        fnSetSlider(g_ui.hudLayoutMinimapBgOpacitySlider, hl.minimapBgOpacityPct);
+    }
+    g_ui.suppressLayoutCb = false;
+
+    UpdateHudLayoutChangedDots();
+    RefreshActiveHudElemSubmenuVisibility();
+
+    if (refreshPreview && ShouldShowHudLayoutPreview(g_ui.currentScreen)) {
+        RefreshHudLayoutPreview(g_ui.currentScreen, GetCurrentPreviewSlot(), editedSlot, editedAxis);
+    }
+}
+
+void RevertUnsavedHudLayoutChanges() {
+    GetSettings().hudLayout = g_ui.savedHudLayout;
+    NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
 }
 
 void UpdateSliderChangedDot(int slot, float curDeg) {
@@ -665,6 +1303,8 @@ void SyncSlidersFromSettings() {
         g_ui.suppressToggleCb = false;
         UpdateHudMotionRollDot(cfg.hudMotionRoll);
     }
+
+    SyncHudLayoutControlsFromSettings(ShouldShowHudLayoutPreview(g_ui.currentScreen));
 }
 
 void RevertUnsavedHudMotionChanges() {
@@ -676,22 +1316,15 @@ void RevertUnsavedHudMotionChanges() {
     SyncHudMotionAtomicsFromSettings();
 }
 
-bool SafeReadApplyPrompt(void* screen, void** outPrompt) {
-    if (!screen || !outPrompt) return false;
-    __try {
-        *outPrompt = *reinterpret_cast<void* const*>(reinterpret_cast<uintptr_t>(screen) + kOffScreenApplyPrompt);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
 bool HasVanillaUnsavedChanges(void* screen) {
     if (!screen || g_exeBase == 0) return false;
     return reinterpret_cast<FnHasVanillaChanges>(g_exeBase + kRvaHasVanillaChanges)(screen) != 0;
 }
 
 bool HasCustomUnsavedChanges() {
+    if (HasHudLayoutUnsavedChanges()) {
+        return true;
+    }
     const auto& cfg = GetSettings();
     if (cfg.hudMotionRoll != g_ui.savedHudMotionRoll) {
         return true;
@@ -713,7 +1346,7 @@ bool HasCustomUnsavedChanges() {
 void RefreshApplyButtonVisibility(void* screen) {
     if (!screen || g_exeBase == 0) return;
     void* applyPrompt = nullptr;
-    if (!SafeReadApplyPrompt(screen, &applyPrompt) || !applyPrompt) return;
+    if (!SafeReadPtr(reinterpret_cast<uintptr_t>(screen) + kOffScreenApplyPrompt, &applyPrompt) || !applyPrompt) return;
     bool showApply = HasVanillaUnsavedChanges(screen) || HasCustomUnsavedChanges();
     reinterpret_cast<FnUiSetBool>(g_exeBase + kRvaSetPromptVisible)(applyPrompt, showApply ? 1 : 0);
 }
@@ -746,8 +1379,18 @@ void SetFovSubmenuOpen(bool open) {
 
 void SetHudMotionSubmenuOpen(bool open) {
     if (g_ui.inHudMotionSubmenu == open) return;
-    if (open) {
-        CloseOptionsComboDropdown(g_ui.currentScreen);
+    CloseOptionsComboDropdown(g_ui.currentScreen);
+    if (open && g_ui.activeHudElemSubmenu >= 0) {
+        g_ui.activeHudElemSubmenu = -1;
+        for (void* row : g_ui.hudElemSharedRows) {
+            SetRowVisibleAndEnabled(row, false);
+        }
+        for (int i = 0; i < HUD_ELEM_COUNT; ++i) {
+            if (g_ui.hudElemVanillaToggleRow[i]) {
+                SetRowVisibleAndEnabled(g_ui.hudElemVanillaToggleRow[i], false);
+            }
+        }
+        HideConditionalHudElemRows();
     }
     g_ui.inHudMotionSubmenu = open;
     LogInfo("[Menu] HUD Motion sub-menu -> %s (osdRows=%zu, hudMotionRows=%zu)",
@@ -767,7 +1410,87 @@ void SetHudMotionSubmenuOpen(bool open) {
     }
     g_ui.activeCustomHoverCtrl = nullptr;
     RefreshApplyButtonVisibility(g_ui.currentScreen);
+
+    if (open) {
+        HideHudLayoutPreview();
+        g_ui.previewCurrentlyShown = false;
+    } else if (ShouldShowHudLayoutPreview(g_ui.currentScreen)) {
+        g_ui.hoveredHudElem = -1;
+        RefreshHudLayoutPreview(g_ui.currentScreen, -1);
+    }
+
     SafeFocusAndScrollWidget(g_ui.currentScreen, open ? g_ui.hudMotionBackBtn : g_ui.hudMotionBtn, 0.0f);
+}
+
+float ComputeOsdWidgetScrollNorm(void* targetWidget) {
+    if (!targetWidget || g_ui.osdWidgets.size() <= 10) return 0.0f;
+    for (size_t i = 0; i < g_ui.osdWidgets.size(); ++i) {
+        if (g_ui.osdWidgets[i] == targetWidget) {
+            if (i <= 4) return 0.0f;
+            float denom = static_cast<float>(g_ui.osdWidgets.size() - 10);
+            return std::clamp(static_cast<float>(i - 4) / (denom > 1.0f ? denom : 1.0f), 0.0f, 1.0f);
+        }
+    }
+    return 0.0f;
+}
+
+void SetHudElemSubmenuOpen(int slot) {
+    const bool open = (slot >= 0 && slot < HUD_ELEM_COUNT);
+    if (open && g_ui.activeHudElemSubmenu == slot) return;
+    if (!open && g_ui.activeHudElemSubmenu < 0) return;
+
+    CloseOptionsComboDropdown(g_ui.currentScreen);
+    if (open && g_ui.inHudMotionSubmenu) {
+        g_ui.inHudMotionSubmenu = false;
+        for (void* row : g_ui.hudMotionSubmenuRows) {
+            SetRowVisibleAndEnabled(row, false);
+        }
+    }
+
+    const int prevSlot = g_ui.activeHudElemSubmenu;
+    g_ui.activeHudElemSubmenu = open ? slot : -1;
+
+    if (open) {
+        g_ui.selectedHudElement = slot;
+        g_ui.hoveredHudElem = slot;
+        LogInfo("[Menu] HUD Element sub-menu -> OPEN (%s)", kHudElementSlots[slot].label);
+    } else {
+        LogInfo("[Menu] HUD Element sub-menu -> CLOSED (returning to OSD tab)");
+    }
+
+    for (void* row : g_ui.osdRows) {
+        SetRowVisibleAndEnabled(row, !open);
+    }
+    for (int i = 0; i < HUD_ELEM_COUNT; ++i) {
+        if (g_ui.hudElemVanillaToggleRow[i]) {
+            SetRowVisibleAndEnabled(g_ui.hudElemVanillaToggleRow[i], open && (i == slot));
+        }
+    }
+    for (void* row : g_ui.hudElemSharedRows) {
+        SetRowVisibleAndEnabled(row, open);
+    }
+    if (!open) {
+        HideConditionalHudElemRows();
+    }
+    g_ui.activeCustomHoverCtrl = nullptr;
+
+    if (open) {
+        SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
+    } else if (ShouldShowHudLayoutPreview(g_ui.currentScreen)) {
+        g_ui.hoveredHudElem = (prevSlot >= 0 && prevSlot < HUD_ELEM_COUNT) ? prevSlot : -1;
+        RefreshHudLayoutPreview(g_ui.currentScreen, GetCurrentPreviewSlot());
+    }
+
+    RefreshApplyButtonVisibility(g_ui.currentScreen);
+
+    if (open) {
+        SafeFocusAndScrollWidget(g_ui.currentScreen, g_ui.hudLayoutBackBtn, 0.0f);
+    } else {
+        void* focusBtn = (prevSlot >= 0 && prevSlot < HUD_ELEM_COUNT && g_ui.hudElemSubmenuBtns[prevSlot])
+                             ? g_ui.hudElemSubmenuBtns[prevSlot]
+                             : (!g_ui.osdWidgets.empty() ? g_ui.osdWidgets.front() : nullptr);
+        SafeFocusAndScrollWidget(g_ui.currentScreen, focusBtn, ComputeOsdWidgetScrollNorm(focusBtn));
+    }
 }
 
 void Hook_OpenSubmenuClick(void* /*capture*/) {
@@ -784,6 +1507,26 @@ void Hook_OpenHudMotionClick(void* /*capture*/) {
 
 void Hook_CloseHudMotionClick(void* /*capture*/) {
     SetHudMotionSubmenuOpen(false);
+}
+
+void Hook_OpenHudElemClick(void* capture) {
+    if (!capture) return;
+    int slot = static_cast<int>(reinterpret_cast<const uint64_t*>(capture)[1]);
+    SetHudElemSubmenuOpen(slot);
+}
+
+void Hook_CloseHudElemClick(void* /*capture*/) {
+    SetHudElemSubmenuOpen(-1);
+}
+
+void Hook_ResetHudLayoutElemClick(void* /*capture*/) {
+    auto& hl = GetSettings().hudLayout;
+    const int slot = std::clamp(g_ui.selectedHudElement, 0, HUD_ELEM_COUNT - 1);
+    hl.ResetElementToDefault(slot);
+    NotifyHudLayoutChanged(slot, HUD_EDIT_AXIS_BOTH);
+    SyncHudLayoutControlsFromSettings(true, slot, HUD_EDIT_AXIS_BOTH);
+    RefreshApplyButtonVisibility(g_ui.currentScreen);
+    LogInfo("[Menu] Reset HUD Layout element '%s' to vanilla defaults.", kHudElementSlots[slot].iniKey);
 }
 
 void Hook_OnHudMotionSliderChanged(void* capture, const float* newValPtr) {
@@ -820,6 +1563,14 @@ void* Hook_OsdRowSpyInvoke(void* capture, void** pPanel, const char** pElemPath,
     }
     if (widget) {
         g_ui.osdWidgets.push_back(widget);
+        // Rename vanilla "Full" (OSD master combo at [screen + 0x978]) to "Visibility"
+        if (g_ui.currentScreen && g_exeBase != 0) {
+            void* fullOsdWidget = nullptr;
+            if (SafeReadPtr(reinterpret_cast<uintptr_t>(g_ui.currentScreen) + kOffScreenFullOsdCombo, &fullOsdWidget) &&
+                fullOsdWidget == widget) {
+                SetWidgetLabelText(widget, kOffComboLabelObj, "Visibility");
+            }
+        }
     }
     ++g_ui.invokedOsdCount;
     if (g_ui.expectedOsdCount > 0 && g_ui.invokedOsdCount >= g_ui.expectedOsdCount && !g_ui.osdWidgets.empty()) {
@@ -855,6 +1606,53 @@ void Hook_OsdRowSpyDestroy(void* capture) {
     if (origVtable && origVtable->destroy) {
         reinterpret_cast<FnVoidCapture>(origVtable->destroy)(capture);
     }
+}
+
+// Moved vanilla OSD toggle spy: stores HudElementSlot in capture[6] and origVtable in capture[7]
+// (AddSmartScreenBoolToggle only uses capture[0..1]). Starts hidden until its element submenu opens.
+void* Hook_OsdMovedToggleSpyInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
+    auto* cap = reinterpret_cast<uint64_t*>(capture);
+    const int slot = static_cast<int>(cap[6]);
+    auto* origVtable = reinterpret_cast<CmuiFuncVtable*>(cap[7]);
+    void* widget = nullptr;
+    if (origVtable && origVtable->invoke) {
+        auto origInvoke = reinterpret_cast<FnWidgetFactoryInvoke>(origVtable->invoke);
+        widget = origInvoke(capture, pPanel, pElemPath, pRowElem);
+    }
+    if (slot >= 0 && slot < HUD_ELEM_COUNT) {
+        if (widget && slot == HUD_ELEM_SPEEDOMETER) {
+            SetWidgetLabelText(widget, kOffComboLabelObj, "Speedometer");
+        }
+        if (pRowElem && *pRowElem) {
+            g_ui.hudElemVanillaToggleRow[slot] = *pRowElem;
+            SetRowVisibleAndEnabled(*pRowElem, false);
+        }
+    }
+    return widget;
+}
+
+void Hook_OsdMovedToggleSpyCopy(void* dst, const void* src) {
+    auto* srcCap = reinterpret_cast<const uint64_t*>(src);
+    auto* dstCap = reinterpret_cast<uint64_t*>(dst);
+    auto* origVtable = reinterpret_cast<CmuiFuncVtable*>(srcCap[7]);
+    if (origVtable && origVtable->copy) {
+        reinterpret_cast<FnCaptureCopyMove>(origVtable->copy)(dst, src);
+    }
+    dstCap[6] = srcCap[6];
+    dstCap[7] = srcCap[7];
+}
+
+void Hook_OsdMovedToggleSpyMove(void* dst, const void* src) {
+    auto* srcCap = reinterpret_cast<const uint64_t*>(src);
+    auto* dstCap = reinterpret_cast<uint64_t*>(dst);
+    auto* origVtable = reinterpret_cast<CmuiFuncVtable*>(srcCap[7]);
+    uint64_t savedSlot = srcCap[6];
+    uint64_t savedVt   = srcCap[7];
+    if (origVtable && origVtable->move) {
+        reinterpret_cast<FnCaptureCopyMove>(origVtable->move)(dst, src);
+    }
+    dstCap[6] = savedSlot;
+    dstCap[7] = savedVt;
 }
 
 void Hook_OnCameraSliderChanged(void* capture, const float* newValPtr) {
@@ -902,16 +1700,19 @@ void* Hook_GameplayRowSpyInvoke(void* capture, void** pPanel, const char** pElem
 
 void* CreateNativeButtonRowCustomInfo(void* screen, void* panel, const char* elemPath,
                                       const char* label, CmuiFuncVtable* clickVtable,
-                                      const char* infoText) {
+                                      const char* infoText,
+                                      uint64_t clickArg1 = 0,
+                                      int previewTag = kPreviewHoverLeave) {
     auto fnCreateBtn = reinterpret_cast<FnCreateButtonWidget>(g_exeBase + kRvaCreateButtonWidget);
 
     CmuiFunc onClick{};
     onClick.vtable = clickVtable;
     onClick.capture[0] = reinterpret_cast<uint64_t>(screen);
+    onClick.capture[1] = clickArg1;
 
     void* btn = fnCreateBtn(screen, panel, elemPath, label, &onClick, 0);
     if (btn && infoText) {
-        BindCustomHoverInfo(screen, btn, infoText);
+        BindCustomHoverInfo(screen, btn, infoText, nullptr, previewTag);
     }
     return btn;
 }
@@ -972,7 +1773,6 @@ void* Hook_CameraSliderFactoryInvoke(void* capture, void** pPanel, const char** 
     auto fnAttachWidget = reinterpret_cast<FnAttachWidget>(g_exeBase + kRvaAttachWidget);
     auto fnSetSliderCb = reinterpret_cast<FnSetSliderCallback>(g_exeBase + kRvaSetSliderCallback);
     auto fnSetSliderVal = reinterpret_cast<FnSetSliderValue>(g_exeBase + kRvaSetSliderValue);
-    auto fnSetText = reinterpret_cast<FnSetWidgetText>(g_exeBase + kRvaSetWidgetText);
     auto fnGetLng = reinterpret_cast<FnGetLocalizedString>(g_exeBase + kRvaGetLocalizedString);
     auto fnGetAlloc = reinterpret_cast<FnGetUiAllocator>(g_exeBase + kRvaGetUiAllocator);
 
@@ -1037,12 +1837,7 @@ void* Hook_CameraSliderFactoryInvoke(void* capture, void** pPanel, const char** 
     if (!label || label[0] == '\0') {
         label = kCameraSlots[slot].fallbackLabel;
     }
-    uint64_t rootBuf[8] = {};
-    void** rootSlot = fnGetRoot(slider, reinterpret_cast<void**>(rootBuf));
-    void* labelObj = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(slider) + 0x280);
-    if (rootSlot && *rootSlot && labelObj) {
-        fnSetText(*rootSlot, labelObj, label);
-    }
+    SetWidgetLabelText(slider, kOffSliderLabelObj, label);
 
     // 6. Bind camera-specific hover info panel text + hover audio across slider and children
     BindCustomHoverInfo(screen, slider, kCameraSlots[slot].infoText);
@@ -1077,7 +1872,7 @@ void* Hook_HudMotionBtnFactoryInvoke(void* capture, void** pPanel, const char** 
     LogInfo("[Menu] Creating native 'HUD Motion' button row in OSD tab (path=%s)", elemPath);
     void* btn = CreateNativeButtonRowCustomInfo(
         screen, panel, elemPath, "HUD Motion", &g_openHudMotionClickVtable,
-        "Configure HUD movement effects while driving");
+        "Configure HUD movement effects while driving", 0, kPreviewHoverOverview);
     if (btn) {
         g_ui.hudMotionBtn = btn;
         g_ui.osdWidgets.push_back(btn);
@@ -1119,7 +1914,6 @@ void* Hook_HudMotionSliderFactoryInvoke(void* capture, void** pPanel, const char
     auto fnAttachWidget = reinterpret_cast<FnAttachWidget>(g_exeBase + kRvaAttachWidget);
     auto fnSetSliderCb = reinterpret_cast<FnSetSliderCallback>(g_exeBase + kRvaSetSliderCallback);
     auto fnSetSliderVal = reinterpret_cast<FnSetSliderValue>(g_exeBase + kRvaSetSliderValue);
-    auto fnSetText = reinterpret_cast<FnSetWidgetText>(g_exeBase + kRvaSetWidgetText);
     auto fnGetAlloc = reinterpret_cast<FnGetUiAllocator>(g_exeBase + kRvaGetUiAllocator);
 
     uint64_t elemBuf[8] = {};
@@ -1174,12 +1968,7 @@ void* Hook_HudMotionSliderFactoryInvoke(void* capture, void** pPanel, const char
     onChanged.capture[0] = static_cast<uint64_t>(slot);
     fnSetSliderCb(slider, &onChanged);
 
-    uint64_t rootBuf[8] = {};
-    void** rootSlot = fnGetRoot(slider, reinterpret_cast<void**>(rootBuf));
-    void* labelObj = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(slider) + 0x280);
-    if (rootSlot && *rootSlot && labelObj) {
-        fnSetText(*rootSlot, labelObj, kHudMotionSlots[slot].label);
-    }
+    SetWidgetLabelText(slider, kOffSliderLabelObj, kHudMotionSlots[slot].label);
 
     BindCustomHoverInfo(screen, slider, kHudMotionSlots[slot].infoText);
     BindSliderChildrenCustomHoverInfo(screen, slider, kHudMotionSlots[slot].infoText);
@@ -1239,13 +2028,852 @@ void* Hook_HudMotionRollSpyInvoke(void* capture, void** pPanel, const char** pEl
         g_ui.hudMotionRollToggle = widget;
         g_ui.hudMotionSubmenuWidgets.push_back(widget);
         BindCustomHoverInfo(g_ui.currentScreen, widget,
-                            "Rotates the HUD smoothly in response to the camera's bank angle.");
+                            "Rotate HUD smoothly with camera bank angle.");
+        BindCustomNavWrap(widget, NavWrapMode::HudMotionTailDown);
     }
     if (pRowElem && *pRowElem) {
         g_ui.hudMotionSubmenuRows.push_back(*pRowElem);
         SetRowVisibleAndEnabled(*pRowElem, false);
     }
     return widget;
+}
+
+// ---- HUD Layout submenu factories & callbacks ----
+
+void* CreateNativeComboU8Row(void* screen, void* panel, const char* elemPath, void* rowElem,
+                             const char* rowLabel,
+                             const char* const* optionLabels, size_t optionCount,
+                             uint8_t initialValue,
+                             HudLayoutComboKind kind,
+                             const char* infoText,
+                             int previewTag = kPreviewHoverLeave) {
+    if (!panel || !optionLabels || optionCount == 0 || g_exeBase == 0) return nullptr;
+
+    auto fnSetStr      = reinterpret_cast<FnSetEngineString>(g_exeBase + kRvaSetEngineString);
+    auto fnCreateCombo = reinterpret_cast<FnCreateComboValueU8>(g_exeBase + kRvaCreateComboValueU8);
+    auto fnGetAlloc    = reinterpret_cast<FnGetUiAllocator>(g_exeBase + kRvaGetUiAllocator);
+    auto fnSetToggle   = reinterpret_cast<FnSetToggleValue>(g_exeBase + kRvaSetToggleValue);
+
+    std::vector<ComboOptionU8> opts(optionCount);
+    for (size_t i = 0; i < optionCount; ++i) {
+        opts[i].value = static_cast<uint8_t>(i);
+        std::memset(opts[i].pad, 0, sizeof(opts[i].pad));
+        std::memset(&opts[i].label, 0, sizeof(EngineUiString));
+        opts[i].label.cap = 15;
+        fnSetStr(&opts[i].label, optionLabels[i] ? optionLabels[i] : "");
+    }
+
+    ComboOptionU8Vec vec{opts.data(), opts.data() + opts.size(), opts.data() + opts.size()};
+    void* widget = fnCreateCombo(panel, elemPath ? elemPath : "", &vec);
+
+    // Free any non-SSO temporary strings via UI allocator
+    void* alloc = fnGetAlloc();
+    for (size_t i = 0; i < optionCount; ++i) {
+        if (opts[i].label.cap >= 16 && alloc) {
+            void* ptr = *reinterpret_cast<void**>(opts[i].label.buf);
+            if (ptr) {
+                auto** allocVt = *reinterpret_cast<void***>(alloc);
+                using FnFree = void(*)(void*, void*);
+                reinterpret_cast<FnFree>(allocVt[2])(alloc, ptr);
+            }
+        }
+    }
+
+    if (!widget) {
+        LogWarn("[Menu] CreateComboValueU8 returned null for '%s'", rowLabel ? rowLabel : "?");
+        return nullptr;
+    }
+
+    // Bind onValueChanged CmuiFunc directly into [widget + 0x1E8]
+    auto* cbSlot = reinterpret_cast<CmuiFunc*>(reinterpret_cast<uintptr_t>(widget) + kOffComboOnChanged);
+    if (cbSlot->vtable && cbSlot->vtable->destroy) {
+        reinterpret_cast<FnVoidCapture>(cbSlot->vtable->destroy)(cbSlot->capture);
+    }
+    std::memset(cbSlot->capture, 0, sizeof(cbSlot->capture));
+    cbSlot->vtable = &g_hudLayoutComboChangedVtable;
+    cbSlot->capture[0] = static_cast<uint64_t>(kind);
+
+    // Set row title text
+    SetWidgetLabelText(widget, kOffComboLabelObj, rowLabel);
+
+    // Set initial option cleanly without triggering callback
+    g_ui.suppressLayoutCb = true;
+    fnSetToggle(widget, initialValue);
+    g_ui.suppressLayoutCb = false;
+
+    // Upgrade via OptionsComboUi: 2 options -> native Toggle Switch, 3+ options -> native Floating Dropdown
+    if (rowElem) {
+        OnOptionsComboWidgetCreated(screen, widget, rowElem);
+    }
+
+    if (infoText) {
+        BindCustomHoverInfo(screen, widget, infoText, nullptr, previewTag);
+    }
+    return widget;
+}
+
+void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
+    if (g_ui.suppressLayoutCb || !capture || !newValPtr) return;
+    auto kind = static_cast<HudLayoutComboKind>(*reinterpret_cast<const uint64_t*>(capture));
+    uint8_t val = *newValPtr;
+
+    auto& hl = GetSettings().hudLayout;
+    const int slot = std::clamp(g_ui.selectedHudElement, 0, HUD_ELEM_COUNT - 1);
+
+    switch (kind) {
+    case HUD_LAYOUT_COMBO_ENABLED: {
+        bool en = (val != 0);
+        if (hl.enabled == en) return;
+        hl.enabled = en;
+        NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] HUD Layout Custom Positions -> %s", en ? "ON" : "OFF");
+        break;
+    }
+    case HUD_LAYOUT_COMBO_PREVENT_OVERLAP: {
+        bool po = (val != 0);
+        if (hl.preventOverlap == po) return;
+        hl.preventOverlap = po;
+        NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] HUD Layout Prevent Overlap -> %s", po ? "ON" : "OFF");
+        break;
+    }
+    case HUD_LAYOUT_COMBO_PREVIEW_MODE: {
+        if (val >= HUD_PREVIEW_COUNT) return;
+        auto pm = static_cast<HudPreviewMode>(val);
+        if (hl.previewMode == pm) return;
+        hl.previewMode = pm;
+        SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] HUD Layout Preview -> %s", kHudPreviewModes[val].label);
+        break;
+    }
+    case HUD_LAYOUT_COMBO_ANCHOR: {
+        if (val >= HUD_ANCHOR_COUNT) return;
+        auto newAnchor = static_cast<HudAnchor>(val);
+        auto& el = hl.elements[slot];
+        if (el.customized && el.anchor == newAnchor) return;
+
+        el.customized = true;
+        el.anchor = newAnchor;
+        if (!hl.enabled) hl.enabled = true;
+
+        // Preserve (X, Y) across multi-step dropdown selection and clamp into valid bounds for new anchor
+        float minX = 0.0f, maxX = 178.0f, minY = 0.0f, maxY = 100.0f;
+        GetHudElementSliderBounds(hl, slot, GetHudViewportAspectRatio(), &minX, &maxX, &minY, &maxY);
+        el.x = std::clamp(el.x, minX, maxX);
+        el.y = std::clamp(el.y, minY, maxY);
+
+        NotifyHudLayoutChanged(slot, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, slot, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] HUD Layout '%s' anchor -> %s (%.1f, %.1f)",
+                kHudElementSlots[slot].iniKey, kHudAnchors[val].label, el.x, el.y);
+        break;
+    }
+    case HUD_LAYOUT_COMBO_ALIGN: {
+        if (val >= 4u) return;
+        auto newAlign = static_cast<HudContentAlign>(val);
+        auto& el = hl.elements[slot];
+        if (el.customized && el.align == newAlign) return;
+
+        el.customized = true;
+        el.align = newAlign;
+        if (!hl.enabled) hl.enabled = true;
+
+        NotifyHudLayoutChanged(slot, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, slot, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] HUD Layout '%s' alignment -> %s",
+                kHudElementSlots[slot].iniKey, kHudContentAligns[val].label);
+        break;
+    }
+    case HUD_LAYOUT_COMBO_TIMING_ALIGN: {
+        if (val >= 5u) return;
+        auto newAlign = ComboIdxToTimingAlign(val);
+        auto& el = hl.elements[slot];
+        if (el.customized && el.align == newAlign) return;
+
+        el.customized = true;
+        el.align = newAlign;
+        if (!hl.enabled) hl.enabled = true;
+
+        NotifyHudLayoutChanged(slot, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, slot, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] HUD Layout '%s' alignment -> %s",
+                kHudElementSlots[slot].iniKey, kHudContentAligns[static_cast<size_t>(newAlign)].label);
+        break;
+    }
+    case HUD_LAYOUT_COMBO_MIRROR: {
+        if (val >= HUD_MIRROR_COUNT) return;
+        auto newMir = static_cast<HudMirrorMode>(val);
+        auto& el = hl.elements[slot];
+        if (el.customized && el.mirror == newMir) return;
+
+        el.customized = true;
+        el.mirror = newMir;
+        if (!hl.enabled) hl.enabled = true;
+
+        NotifyHudLayoutChanged(slot, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, slot, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] HUD Layout '%s' mirror -> %s",
+                kHudElementSlots[slot].iniKey, kHudMirrorModes[val].label);
+        break;
+    }
+    case HUD_LAYOUT_COMBO_TEAMMATE_INFO_MODE: {
+        if (val >= HUD_TEAMMATE_MODE_COUNT) return;
+        auto newMode = static_cast<HudTeammateInfoMode>(val);
+        if (hl.teammateInfoMode == newMode) return;
+
+        hl.teammateInfoMode = newMode;
+        if (!hl.enabled) hl.enabled = true;
+
+        NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] HUD Layout Teammate Info -> %s", kHudTeammateInfoModes[val].label);
+        break;
+    }
+    case HUD_LAYOUT_COMBO_DRIVER_ICON: {
+        if (val >= HUD_DRIVER_ICON_COUNT) return;
+        auto newMode = static_cast<HudDriverIconMode>(val);
+        if (hl.driverIconMode == newMode) return;
+
+        hl.driverIconMode = newMode;
+        if (!hl.enabled) hl.enabled = true;
+
+        NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] HUD Layout Driver Icon -> %s", kHudDriverIconModes[val].label);
+        break;
+    }
+    case HUD_LAYOUT_COMBO_MINIMAP_ICON_AUTO_SCALE: {
+        bool autoScale = (val != 0);
+        if (hl.minimapIconAutoScale == autoScale) return;
+        hl.minimapIconAutoScale = autoScale;
+        NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] Minimap Auto-Scale Icons -> %s", autoScale ? "ON" : "OFF");
+        break;
+    }
+    case HUD_LAYOUT_COMBO_MINIMAP_TYPE: {
+        if (val >= HUD_MINIMAP_TYPE_COUNT) return;
+        auto newType = static_cast<HudMinimapType>(val);
+        if (hl.minimapType == newType) return;
+        hl.minimapType = newType;
+        NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] Minimap Type -> %s", kHudMinimapTypes[val].label);
+        break;
+    }
+    case HUD_LAYOUT_COMBO_MINIMAP_AUTO_ROTATE: {
+        bool autoRot = (val != 0);
+        if (hl.minimapAutoRotate == autoRot) return;
+        hl.minimapAutoRotate = autoRot;
+        NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] Minimap Auto Rotate -> %s", autoRot ? "ON" : "OFF");
+        break;
+    }
+    }
+}
+
+void Hook_OnHudLayoutSliderChanged(void* capture, const float* newValPtr) {
+    if (g_ui.suppressLayoutCb || !capture || !newValPtr) return;
+    auto kind = static_cast<HudLayoutSliderKind>(*reinterpret_cast<const uint64_t*>(capture));
+    float rawVal = *newValPtr;
+
+    auto& hl = GetSettings().hudLayout;
+    const int slot = std::clamp(g_ui.selectedHudElement, 0, HUD_ELEM_COUNT - 1);
+
+    const auto applyPosSlider = [&](HudEditAxis axis) {
+        auto& el = hl.elements[slot];
+        const float aspect = GetHudViewportAspectRatio();
+        float minX = 0.0f, maxX = 178.0f, minY = 0.0f, maxY = 100.0f;
+        GetHudElementSliderBounds(hl, slot, aspect, &minX, &maxX, &minY, &maxY);
+        const bool isX = (axis == HUD_EDIT_AXIS_X);
+        float& coord = isX ? el.x : el.y;
+        const float v = std::round(std::clamp(rawVal, isX ? minX : minY, isX ? maxX : maxY) / kHudPosStepUnits) * kHudPosStepUnits;
+        if (el.customized && std::fabs(coord - v) < 0.05f) return;
+        el.customized = true;
+        coord = v;
+        if (!hl.enabled) hl.enabled = true;
+        NotifyHudLayoutChanged(slot, axis);
+        UpdateHudLayoutChangedDots();
+        if (g_ui.hudLayoutEnabledToggle) {
+            g_ui.suppressLayoutCb = true;
+            reinterpret_cast<FnSetToggleValue>(g_exeBase + kRvaSetToggleValue)(g_ui.hudLayoutEnabledToggle, 1u);
+            g_ui.suppressLayoutCb = false;
+        }
+        if (ShouldShowHudLayoutPreview(g_ui.currentScreen)) {
+            RefreshHudLayoutPreview(g_ui.currentScreen, slot, slot, axis);
+        }
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+    };
+
+    const auto applyMinimapPct = [&](float& field, float minPct, float maxPct, float stepPct) {
+        const float pct = std::round(std::clamp(rawVal, minPct, maxPct) / stepPct) * stepPct;
+        if (std::fabs(field - pct) < 0.5f) return;
+        field = pct;
+        NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
+        UpdateHudLayoutChangedDots();
+        if (ShouldShowHudLayoutPreview(g_ui.currentScreen)) {
+            RefreshHudLayoutPreview(g_ui.currentScreen, GetCurrentPreviewSlot());
+        }
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+    };
+
+    switch (kind) {
+    case HUD_LAYOUT_SLIDER_GLOBAL_SCALE: {
+        float pct = std::round(std::clamp(rawVal, kHudScaleMinPct, kHudScaleMaxPct) / kHudScaleStepPct) * kHudScaleStepPct;
+        if (std::fabs(hl.globalScalePct - pct) < 0.5f) return;
+        hl.globalScalePct = pct;
+        NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        break;
+    }
+    case HUD_LAYOUT_SLIDER_SAFE_WIDTH: {
+        float pct = std::round(std::clamp(rawVal, kHudSafeZoneWidthMinPct, kHudSafeZoneMaxPct) / kHudSafeZoneStepPct) * kHudSafeZoneStepPct;
+        if (std::fabs(hl.safeZoneWidthPct - pct) < 0.5f) return;
+        hl.safeZoneWidthPct = pct;
+        NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        break;
+    }
+    case HUD_LAYOUT_SLIDER_SAFE_HEIGHT: {
+        float pct = std::round(std::clamp(rawVal, kHudSafeZoneHeightMinPct, kHudSafeZoneMaxPct) / kHudSafeZoneStepPct) * kHudSafeZoneStepPct;
+        if (std::fabs(hl.safeZoneHeightPct - pct) < 0.5f) return;
+        hl.safeZoneHeightPct = pct;
+        NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        break;
+    }
+    case HUD_LAYOUT_SLIDER_POS_X:
+        applyPosSlider(HUD_EDIT_AXIS_X);
+        break;
+    case HUD_LAYOUT_SLIDER_POS_Y:
+        applyPosSlider(HUD_EDIT_AXIS_Y);
+        break;
+    case HUD_LAYOUT_SLIDER_ELEM_SCALE: {
+        auto& el = hl.elements[slot];
+        float pct = std::round(std::clamp(rawVal, kHudScaleMinPct, kHudScaleMaxPct) / kHudScaleStepPct) * kHudScaleStepPct;
+        if (slot == HUD_ELEM_PROXIMITY) {
+            const bool wantCustom = (std::fabs(pct - kHudScaleDefaultPct) >= 0.5f);
+            if (el.customized == wantCustom && std::fabs(el.scalePct - pct) < 0.5f) return;
+            el.scalePct = pct;
+            el.customized = wantCustom;
+        } else {
+            if (el.customized && std::fabs(el.scalePct - pct) < 0.5f) return;
+            el.customized = true;
+            el.scalePct = pct;
+            if (!hl.enabled) hl.enabled = true;
+        }
+        NotifyHudLayoutChanged(slot, HUD_EDIT_AXIS_BOTH);
+        SyncHudLayoutControlsFromSettings(true, slot, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        break;
+    }
+    case HUD_LAYOUT_SLIDER_MINIMAP_RADIUS:
+        applyMinimapPct(hl.minimapRadiusPct, kHudMinimapRadiusMinPct, kHudMinimapRadiusMaxPct, kHudMinimapRadiusStepPct);
+        break;
+    case HUD_LAYOUT_SLIDER_MINIMAP_ICON_SIZE:
+        applyMinimapPct(hl.minimapIconSizePct, kHudMinimapIconSizeMinPct, kHudMinimapIconSizeMaxPct, kHudMinimapIconSizeStepPct);
+        break;
+    case HUD_LAYOUT_SLIDER_MINIMAP_BG_OPACITY:
+        applyMinimapPct(hl.minimapBgOpacityPct, kHudMinimapBgOpacityMinPct, kHudMinimapBgOpacityMaxPct, kHudMinimapBgOpacityStepPct);
+        break;
+    }
+}
+
+void* Hook_HudElemBtnFactoryInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
+    auto* cap = reinterpret_cast<uint64_t*>(capture);
+    void* screen = reinterpret_cast<void*>(cap[0]);
+    const int slot = static_cast<int>(cap[1]);
+    if (slot < 0 || slot >= HUD_ELEM_COUNT) return nullptr;
+
+    void* panel = pPanel ? *pPanel : nullptr;
+    const char* elemPath = pElemPath ? *pElemPath : "";
+    if (pRowElem && *pRowElem) {
+        g_ui.osdRows.push_back(*pRowElem);
+    }
+
+    const bool isNoVanillaToggle = (slot == HUD_ELEM_OBJECTIVES ||
+                                    slot == HUD_ELEM_RACECRAFT ||
+                                    slot == HUD_ELEM_BANKED_RACECRAFT);
+    const char* infoText = (slot == HUD_ELEM_MINIMAP)
+        ? "Configure visibility, position, scale, type, rotation, background, radius, and icons."
+        : (slot == HUD_ELEM_PROXIMITY
+            ? "Configure visibility and scale."
+            : (slot == HUD_ELEM_TEAMMATE_INFO
+                ? "Configure placement, position, alignment, and scale."
+                : (isNoVanillaToggle
+                    ? "Configure position, alignment, and scale."
+                    : "Configure visibility, position, and scale.")));
+
+    void* btn = CreateNativeButtonRowCustomInfo(
+        screen, panel, elemPath, kHudElementSlots[slot].label, &g_openHudElemClickVtable,
+        infoText, static_cast<uint64_t>(slot), slot);
+    if (btn) {
+        g_ui.hudElemSubmenuBtns[slot] = btn;
+        g_ui.osdWidgets.push_back(btn);
+    }
+    return btn;
+}
+
+void* Hook_HudLayoutBackBtnFactoryInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
+    void* screen = reinterpret_cast<void*>(reinterpret_cast<uint64_t*>(capture)[0]);
+    void* panel = pPanel ? *pPanel : nullptr;
+    const char* elemPath = pElemPath ? *pElemPath : "";
+    void* btn = CreateNativeButtonRowCustomInfo(
+        screen, panel, elemPath, "< Back (On-Screen Display)", &g_closeHudElemClickVtable,
+        "Return to On-Screen Display options.");
+    if (btn) {
+        g_ui.hudLayoutBackBtn = btn;
+        g_ui.hudElemSharedWidgets.push_back(btn);
+        BindCustomNavWrap(btn, NavWrapMode::HudLayoutBackUp);
+    }
+    if (pRowElem && *pRowElem) {
+        g_ui.hudLayoutBackRow = *pRowElem;
+        g_ui.hudElemSharedRows.push_back(*pRowElem);
+        SetRowVisibleAndEnabled(*pRowElem, false);
+    }
+    return btn;
+}
+
+void* Hook_HudLayoutResetBtnFactoryInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
+    void* screen = reinterpret_cast<void*>(reinterpret_cast<uint64_t*>(capture)[0]);
+    void* panel = pPanel ? *pPanel : nullptr;
+    const char* elemPath = pElemPath ? *pElemPath : "";
+    void* btn = CreateNativeButtonRowCustomInfo(
+        screen, panel, elemPath, "Reset to Default", &g_resetHudLayoutElemClickVtable,
+        "Reset this HUD element to defaults.");
+    if (btn) {
+        g_ui.hudLayoutResetBtn = btn;
+        g_ui.hudElemSharedWidgets.push_back(btn);
+    }
+    if (pRowElem && *pRowElem) {
+        g_ui.hudLayoutResetRow = *pRowElem;
+        g_ui.hudElemSharedRows.push_back(*pRowElem);
+        SetRowVisibleAndEnabled(*pRowElem, false);
+    }
+    return btn;
+}
+
+void* Hook_HudLayoutComboFactoryInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
+    auto* cap = reinterpret_cast<uint64_t*>(capture);
+    void* screen = reinterpret_cast<void*>(cap[0]);
+    auto kind = static_cast<HudLayoutComboKind>(cap[1]);
+    void* panel = pPanel ? *pPanel : nullptr;
+    const char* elemPath = pElemPath ? *pElemPath : "";
+    void* rowElem = pRowElem ? *pRowElem : nullptr;
+
+    const auto& hl = GetSettings().hudLayout;
+    const int slot = std::clamp(g_ui.selectedHudElement, 0, HUD_ELEM_COUNT - 1);
+    void* widget = nullptr;
+    const bool isGlobalOsdRow = (kind == HUD_LAYOUT_COMBO_ENABLED ||
+                                 kind == HUD_LAYOUT_COMBO_PREVENT_OVERLAP ||
+                                 kind == HUD_LAYOUT_COMBO_PREVIEW_MODE);
+    const int hoverTag = isGlobalOsdRow ? kPreviewHoverOverview : kPreviewHoverLeave;
+
+    static constexpr const char* kBoolLabels[2] = {"Off", "On"};
+
+    switch (kind) {
+    case HUD_LAYOUT_COMBO_ENABLED:
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "Custom HUD Positions", kBoolLabels, 2, hl.enabled ? 1u : 0u, kind,
+            "Enable custom HUD anchors, positions, and scales.",
+            hoverTag);
+        g_ui.hudLayoutEnabledToggle = widget;
+        break;
+    case HUD_LAYOUT_COMBO_PREVENT_OVERLAP:
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "Prevent Overlap", kBoolLabels, 2, hl.preventOverlap ? 1u : 0u, kind,
+            "Keep HUD elements from overlapping automatically.",
+            hoverTag);
+        g_ui.hudLayoutOverlapToggle = widget;
+        break;
+    case HUD_LAYOUT_COMBO_PREVIEW_MODE: {
+        const char* labels[HUD_PREVIEW_COUNT]{};
+        for (int i = 0; i < HUD_PREVIEW_COUNT; ++i) labels[i] = kHudPreviewModes[i].label;
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "Preview", labels, HUD_PREVIEW_COUNT, static_cast<uint8_t>(hl.previewMode), kind,
+            "Choose live HUD preview mode (boxes or actual HUD).",
+            hoverTag);
+        g_ui.hudLayoutPreviewCombo = widget;
+        break;
+    }
+    case HUD_LAYOUT_COMBO_ANCHOR: {
+        const char* labels[HUD_ANCHOR_COUNT]{};
+        for (int i = 0; i < HUD_ANCHOR_COUNT; ++i) labels[i] = kHudAnchors[i].label;
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "Anchor", labels, HUD_ANCHOR_COUNT, static_cast<uint8_t>(hl.elements[slot].anchor), kind,
+            "Screen anchor for this HUD element.",
+            hoverTag);
+        g_ui.hudLayoutAnchorCombo = widget;
+        break;
+    }
+    case HUD_LAYOUT_COMBO_ALIGN: {
+        static constexpr const char* kAlignLabels[4] = {"Auto", "Left", "Center", "Right"};
+        uint8_t initVal = (hl.elements[slot].align == HUD_ALIGN_CENTER_LINE)
+            ? static_cast<uint8_t>(HUD_ALIGN_CENTER)
+            : static_cast<uint8_t>(hl.elements[slot].align);
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "Alignment", kAlignLabels, 4, initVal, kind,
+            "Layout alignment (Auto follows anchor).",
+            hoverTag);
+        g_ui.hudLayoutAlignCombo = widget;
+        break;
+    }
+    case HUD_LAYOUT_COMBO_TIMING_ALIGN: {
+        static constexpr const char* kTimingLabels[5] = {
+            "Auto", "Left", "Center (Space)", "Center (Line)", "Right"
+        };
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "Alignment", kTimingLabels, 5, TimingAlignToComboIdx(hl.elements[slot].align), kind,
+            "Timing layout alignment (Auto follows anchor).",
+            hoverTag);
+        g_ui.hudLayoutTimingAlignCombo = widget;
+        break;
+    }
+    case HUD_LAYOUT_COMBO_MIRROR: {
+        const char* labels[HUD_MIRROR_COUNT]{};
+        for (int i = 0; i < HUD_MIRROR_COUNT; ++i) labels[i] = kHudMirrorModes[i].label;
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "Mirror", labels, HUD_MIRROR_COUNT, static_cast<uint8_t>(hl.elements[slot].mirror), kind,
+            "Flip icon side (Auto mirrors on right anchors).",
+            hoverTag);
+        g_ui.hudLayoutMirrorCombo = widget;
+        break;
+    }
+    case HUD_LAYOUT_COMBO_TEAMMATE_INFO_MODE: {
+        const char* labels[HUD_TEAMMATE_MODE_COUNT]{};
+        for (int i = 0; i < HUD_TEAMMATE_MODE_COUNT; ++i) labels[i] = kHudTeammateInfoModes[i].label;
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "Teammate Info", labels, HUD_TEAMMATE_MODE_COUNT, static_cast<uint8_t>(hl.teammateInfoMode), kind,
+            "Choose where the teammate status bar is shown.",
+            hoverTag);
+        g_ui.hudLayoutTeammateInfoCombo = widget;
+        break;
+    }
+    case HUD_LAYOUT_COMBO_DRIVER_ICON: {
+        const char* labels[HUD_DRIVER_ICON_COUNT]{};
+        for (int i = 0; i < HUD_DRIVER_ICON_COUNT; ++i) labels[i] = kHudDriverIconModes[i].label;
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "Driver Icon", labels, HUD_DRIVER_ICON_COUNT, static_cast<uint8_t>(hl.driverIconMode), kind,
+            "Choose where driver badges appear on each standings row.",
+            hoverTag);
+        g_ui.hudLayoutDriverIconCombo = widget;
+        break;
+    }
+    case HUD_LAYOUT_COMBO_MINIMAP_ICON_AUTO_SCALE:
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "Auto-Scale Icons", kBoolLabels, 2, hl.minimapIconAutoScale ? 1u : 0u, kind,
+            "Scale minimap icons automatically with minimap radius and Full View zoom.",
+            hoverTag);
+        g_ui.hudLayoutMinimapIconAutoScaleToggle = widget;
+        break;
+    case HUD_LAYOUT_COMBO_MINIMAP_TYPE: {
+        const char* labels[HUD_MINIMAP_TYPE_COUNT]{};
+        for (int i = 0; i < HUD_MINIMAP_TYPE_COUNT; ++i) labels[i] = kHudMinimapTypes[i].label;
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "Minimap Type", labels, HUD_MINIMAP_TYPE_COUNT, static_cast<uint8_t>(hl.minimapType), kind,
+            "Choose minimap shape and view mode.",
+            hoverTag);
+        g_ui.hudLayoutMinimapTypeCombo = widget;
+        break;
+    }
+    case HUD_LAYOUT_COMBO_MINIMAP_AUTO_ROTATE:
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "Auto Rotate", kBoolLabels, 2, hl.minimapAutoRotate ? 1u : 0u, kind,
+            "Rotate the minimap with your car heading. Turn off for a fixed map.",
+            hoverTag);
+        g_ui.hudLayoutMinimapAutoRotateToggle = widget;
+        break;
+    }
+
+    if (isGlobalOsdRow) {
+        if (widget)  g_ui.osdWidgets.push_back(widget);
+        if (rowElem) g_ui.osdRows.push_back(rowElem);
+    } else if (kind == HUD_LAYOUT_COMBO_ALIGN) {
+        if (rowElem) {
+            g_ui.hudLayoutAlignRow = rowElem;
+            SetRowVisibleAndEnabled(rowElem, false);
+        }
+    } else if (kind == HUD_LAYOUT_COMBO_TIMING_ALIGN) {
+        if (rowElem) {
+            g_ui.hudLayoutTimingAlignRow = rowElem;
+            SetRowVisibleAndEnabled(rowElem, false);
+        }
+    } else if (kind == HUD_LAYOUT_COMBO_MIRROR) {
+        if (rowElem) {
+            g_ui.hudLayoutMirrorRow = rowElem;
+            SetRowVisibleAndEnabled(rowElem, false);
+        }
+    } else if (kind == HUD_LAYOUT_COMBO_TEAMMATE_INFO_MODE) {
+        if (rowElem) {
+            g_ui.hudLayoutTeammateInfoRow = rowElem;
+            SetRowVisibleAndEnabled(rowElem, false);
+        }
+    } else if (kind == HUD_LAYOUT_COMBO_DRIVER_ICON) {
+        if (rowElem) {
+            g_ui.hudLayoutDriverIconRow = rowElem;
+            SetRowVisibleAndEnabled(rowElem, false);
+        }
+    } else if (kind == HUD_LAYOUT_COMBO_MINIMAP_ICON_AUTO_SCALE) {
+        if (rowElem) {
+            g_ui.hudLayoutMinimapIconAutoScaleRow = rowElem;
+            SetRowVisibleAndEnabled(rowElem, false);
+        }
+    } else if (kind == HUD_LAYOUT_COMBO_MINIMAP_TYPE) {
+        if (rowElem) {
+            g_ui.hudLayoutMinimapTypeRow = rowElem;
+            SetRowVisibleAndEnabled(rowElem, false);
+        }
+    } else if (kind == HUD_LAYOUT_COMBO_MINIMAP_AUTO_ROTATE) {
+        if (rowElem) {
+            g_ui.hudLayoutMinimapAutoRotateRow = rowElem;
+            SetRowVisibleAndEnabled(rowElem, false);
+        }
+    } else {
+        if (widget)  g_ui.hudElemSharedWidgets.push_back(widget);
+        if (rowElem) {
+            g_ui.hudElemSharedRows.push_back(rowElem);
+            SetRowVisibleAndEnabled(rowElem, false);
+        }
+    }
+    return widget;
+}
+
+void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
+    auto* cap = reinterpret_cast<uint64_t*>(capture);
+    void* screen = reinterpret_cast<void*>(cap[0]);
+    auto kind = static_cast<HudLayoutSliderKind>(cap[1]);
+    void* panel = pPanel ? *pPanel : nullptr;
+    const char* elemPath = pElemPath ? *pElemPath : "";
+
+    auto fnFindElem        = reinterpret_cast<FnFindElementByPath>(g_exeBase + kRvaFindElementByPath);
+    auto fnGetRoot         = reinterpret_cast<FnGetRootElement>(g_exeBase + kRvaGetRootElement);
+    auto fnConstructSlider = reinterpret_cast<FnConstructSlider>(g_exeBase + kRvaConstructSlider);
+    auto fnAttachWidget    = reinterpret_cast<FnAttachWidget>(g_exeBase + kRvaAttachWidget);
+    auto fnSetSliderCb     = reinterpret_cast<FnSetSliderCallback>(g_exeBase + kRvaSetSliderCallback);
+    auto fnSetSliderVal    = reinterpret_cast<FnSetSliderValue>(g_exeBase + kRvaSetSliderValue);
+    auto fnGetAlloc        = reinterpret_cast<FnGetUiAllocator>(g_exeBase + kRvaGetUiAllocator);
+
+    uint64_t elemBuf[8] = {};
+    void** elemSlot = (elemPath && elemPath[0])
+                          ? fnFindElem(panel, reinterpret_cast<void**>(elemBuf), elemPath)
+                          : fnGetRoot(panel, reinterpret_cast<void**>(elemBuf));
+    void* resolvedElem = elemSlot ? *elemSlot : nullptr;
+    if (!resolvedElem) {
+        LogWarn("[Menu] Failed to resolve HUD Layout slider element (kind=%llu)", static_cast<unsigned long long>(kind));
+        return nullptr;
+    }
+
+    const auto& hl = GetSettings().hudLayout;
+    const int slot = std::clamp(g_ui.selectedHudElement, 0, HUD_ELEM_COUNT - 1);
+
+    SliderDesc desc{};
+    const char* label = "";
+    const char* infoText = "";
+    float initVal = 0.0f;
+
+    switch (kind) {
+    case HUD_LAYOUT_SLIDER_GLOBAL_SCALE:
+        desc.minVal = kHudScaleMinPct;
+        desc.maxVal = kHudScaleMaxPct;
+        desc.step   = kHudScaleStepPct;
+        desc.formatter.vtable = &g_hudScaleFormatterVtable;
+        label    = "Global HUD Scale";
+        infoText = "Scale all HUD elements uniformly (50% to 150%).";
+        initVal  = hl.globalScalePct;
+        break;
+    case HUD_LAYOUT_SLIDER_SAFE_WIDTH:
+        desc.minVal = kHudSafeZoneWidthMinPct;
+        desc.maxVal = kHudSafeZoneMaxPct;
+        desc.step   = kHudSafeZoneStepPct;
+        desc.formatter.vtable = &g_hudScaleFormatterVtable;
+        label    = "Safe Zone Width";
+        infoText = "Inset horizontal HUD edges (50% to 100%).";
+        initVal  = hl.safeZoneWidthPct;
+        break;
+    case HUD_LAYOUT_SLIDER_SAFE_HEIGHT:
+        desc.minVal = kHudSafeZoneHeightMinPct;
+        desc.maxVal = kHudSafeZoneMaxPct;
+        desc.step   = kHudSafeZoneStepPct;
+        desc.formatter.vtable = &g_hudScaleFormatterVtable;
+        label    = "Safe Zone Height";
+        infoText = "Inset vertical HUD edges (70% to 100%).";
+        initVal  = hl.safeZoneHeightPct;
+        break;
+    case HUD_LAYOUT_SLIDER_POS_X: {
+        float minX = 0.0f, maxX = 178.0f;
+        GetHudElementSliderBounds(hl, slot, GetHudViewportAspectRatio(), &minX, &maxX, nullptr, nullptr);
+        desc.minVal = minX;
+        desc.maxVal = maxX;
+        desc.step   = kHudPosStepUnits;
+        desc.formatter.vtable = &g_hudPosFormatterVtable;
+        label    = "Position X";
+        infoText = "Horizontal offset from anchor.";
+        initVal  = std::clamp(hl.elements[slot].x, minX, maxX);
+        break;
+    }
+    case HUD_LAYOUT_SLIDER_POS_Y: {
+        float minY = 0.0f, maxY = 100.0f;
+        GetHudElementSliderBounds(hl, slot, GetHudViewportAspectRatio(), nullptr, nullptr, &minY, &maxY);
+        desc.minVal = minY;
+        desc.maxVal = maxY;
+        desc.step   = kHudPosStepUnits;
+        desc.formatter.vtable = &g_hudPosFormatterVtable;
+        label    = "Position Y";
+        infoText = "Vertical offset from anchor.";
+        initVal  = std::clamp(hl.elements[slot].y, minY, maxY);
+        break;
+    }
+    case HUD_LAYOUT_SLIDER_ELEM_SCALE:
+        desc.minVal = kHudScaleMinPct;
+        desc.maxVal = kHudScaleMaxPct;
+        desc.step   = kHudScaleStepPct;
+        desc.formatter.vtable = &g_hudScaleFormatterVtable;
+        label    = "Element Scale";
+        infoText = "Scale this HUD element (50% to 150%).";
+        initVal  = hl.elements[slot].scalePct;
+        break;
+    case HUD_LAYOUT_SLIDER_MINIMAP_RADIUS:
+        desc.minVal = kHudMinimapRadiusMinPct;
+        desc.maxVal = kHudMinimapRadiusMaxPct;
+        desc.step   = kHudMinimapRadiusStepPct;
+        desc.formatter.vtable = &g_hudScaleFormatterVtable;
+        label    = "Radius";
+        infoText = "Minimap view range (100% to 500%).";
+        initVal  = hl.minimapRadiusPct;
+        break;
+    case HUD_LAYOUT_SLIDER_MINIMAP_ICON_SIZE:
+        desc.minVal = kHudMinimapIconSizeMinPct;
+        desc.maxVal = kHudMinimapIconSizeMaxPct;
+        desc.step   = kHudMinimapIconSizeStepPct;
+        desc.formatter.vtable = &g_hudScaleFormatterVtable;
+        label    = "Icon Size";
+        infoText = "Scale minimap car and track icons (25% to 200%).";
+        initVal  = hl.minimapIconSizePct;
+        break;
+    case HUD_LAYOUT_SLIDER_MINIMAP_BG_OPACITY:
+        desc.minVal = kHudMinimapBgOpacityMinPct;
+        desc.maxVal = kHudMinimapBgOpacityMaxPct;
+        desc.step   = kHudMinimapBgOpacityStepPct;
+        desc.formatter.vtable = &g_hudScaleFormatterVtable;
+        label    = "Background Opacity";
+        infoText = "Opacity of the minimap background (0% to 100%).";
+        initVal  = hl.minimapBgOpacityPct;
+        break;
+    }
+
+    void* uniqueSlider = nullptr;
+    void** retPtr = fnConstructSlider(&uniqueSlider, &resolvedElem, &desc);
+    void* rawSlider = retPtr ? *retPtr : nullptr;
+    if (retPtr) *retPtr = nullptr;
+
+    if (uniqueSlider != nullptr) {
+        void* alloc = fnGetAlloc();
+        if (alloc) {
+            auto** objVt = *reinterpret_cast<void***>(uniqueSlider);
+            using FnDtor = void(*)(void*, int);
+            reinterpret_cast<FnDtor>(objVt[1])(uniqueSlider, 0);
+            auto** allocVt = *reinterpret_cast<void***>(alloc);
+            using FnFree = void(*)(void*, void*);
+            reinterpret_cast<FnFree>(allocVt[2])(alloc, uniqueSlider);
+        }
+    }
+    if (!rawSlider) return nullptr;
+
+    void* slider = fnAttachWidget(panel, &rawSlider);
+    if (!slider) return nullptr;
+
+    switch (kind) {
+    case HUD_LAYOUT_SLIDER_GLOBAL_SCALE:   g_ui.hudLayoutGlobalScaleSlider   = slider; break;
+    case HUD_LAYOUT_SLIDER_SAFE_WIDTH:     g_ui.hudLayoutSafeWidthSlider     = slider; break;
+    case HUD_LAYOUT_SLIDER_SAFE_HEIGHT:    g_ui.hudLayoutSafeHeightSlider    = slider; break;
+    case HUD_LAYOUT_SLIDER_POS_X:          g_ui.hudLayoutPosXSlider          = slider; break;
+    case HUD_LAYOUT_SLIDER_POS_Y:          g_ui.hudLayoutPosYSlider          = slider; break;
+    case HUD_LAYOUT_SLIDER_ELEM_SCALE:     g_ui.hudLayoutElemScaleSlider     = slider; break;
+    case HUD_LAYOUT_SLIDER_MINIMAP_RADIUS:     g_ui.hudLayoutMinimapRadiusSlider    = slider; break;
+    case HUD_LAYOUT_SLIDER_MINIMAP_ICON_SIZE:  g_ui.hudLayoutMinimapIconSizeSlider  = slider; break;
+    case HUD_LAYOUT_SLIDER_MINIMAP_BG_OPACITY: g_ui.hudLayoutMinimapBgOpacitySlider = slider; break;
+    }
+
+    CmuiFunc onChanged{};
+    onChanged.vtable = &g_hudLayoutSliderChangedVtable;
+    onChanged.capture[0] = static_cast<uint64_t>(kind);
+    fnSetSliderCb(slider, &onChanged);
+
+    SetWidgetLabelText(slider, kOffSliderLabelObj, label);
+
+    const bool isGlobalOsdRow = (kind == HUD_LAYOUT_SLIDER_GLOBAL_SCALE ||
+                                 kind == HUD_LAYOUT_SLIDER_SAFE_WIDTH ||
+                                 kind == HUD_LAYOUT_SLIDER_SAFE_HEIGHT);
+    const int hoverTag = isGlobalOsdRow ? kPreviewHoverOverview : kPreviewHoverLeave;
+
+    BindCustomHoverInfo(screen, slider, infoText, nullptr, hoverTag);
+    BindSliderChildrenCustomHoverInfo(screen, slider, infoText, hoverTag);
+
+    g_ui.suppressLayoutCb = true;
+    fnSetSliderVal(slider, initVal);
+    g_ui.suppressLayoutCb = false;
+
+    if (isGlobalOsdRow) {
+        g_ui.osdWidgets.push_back(slider);
+        if (pRowElem && *pRowElem) {
+            g_ui.osdRows.push_back(*pRowElem);
+        }
+    } else if (kind == HUD_LAYOUT_SLIDER_MINIMAP_RADIUS) {
+        if (pRowElem && *pRowElem) {
+            g_ui.hudLayoutMinimapRadiusRow = *pRowElem;
+            SetRowVisibleAndEnabled(*pRowElem, false);
+        }
+    } else if (kind == HUD_LAYOUT_SLIDER_MINIMAP_ICON_SIZE) {
+        if (pRowElem && *pRowElem) {
+            g_ui.hudLayoutMinimapIconSizeRow = *pRowElem;
+            SetRowVisibleAndEnabled(*pRowElem, false);
+        }
+    } else if (kind == HUD_LAYOUT_SLIDER_MINIMAP_BG_OPACITY) {
+        if (pRowElem && *pRowElem) {
+            g_ui.hudLayoutMinimapBgOpacityRow = *pRowElem;
+            SetRowVisibleAndEnabled(*pRowElem, false);
+        }
+    } else {
+        g_ui.hudElemSharedWidgets.push_back(slider);
+        if (pRowElem && *pRowElem) {
+            if (kind == HUD_LAYOUT_SLIDER_ELEM_SCALE) {
+                g_ui.hudLayoutElemScaleRow = *pRowElem;
+            }
+            g_ui.hudElemSharedRows.push_back(*pRowElem);
+            SetRowVisibleAndEnabled(*pRowElem, false);
+        }
+    }
+    return slider;
 }
 
 void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
@@ -1261,7 +2889,7 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
         return;
     }
 
-    TabEntry& gameplayTab = cfg->tabsBegin[0];
+    TabEntry& gameplayTab = cfg->tabsBegin[kTabIdxGameplay];
     if (!gameplayTab.begin || !gameplayTab.end || gameplayTab.end <= gameplayTab.begin) {
         return;
     }
@@ -1290,6 +2918,7 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
     g_ui.expectedGameplayCount = rowCount;
     SnapshotSavedFovs();
     ResetOptionsComboUiForScreen(screen);
+    ResetHudLayoutPreviewForScreen(screen);
     WrapSmartScreenComboTabs(screen, cfg, 1);
 
     // 1. Replace vanilla FOV slider entry with our "Field of View" button,
@@ -1311,33 +2940,75 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
     CmuiFunc backFn{};
     backFn.vtable = &g_backBtnFactoryVtable;
     backFn.capture[0] = reinterpret_cast<uint64_t>(screen);
-    fnAddWidget(cfg, 0, kWidgetTypeButton, &backFn);
+    fnAddWidget(cfg, kTabIdxGameplay, kWidgetTypeButton, &backFn);
 
     for (int slot = 0; slot < CAM_COUNT; ++slot) {
         CmuiFunc sliderFn{};
         sliderFn.vtable = &g_camSliderFactoryVtable;
         sliderFn.capture[0] = reinterpret_cast<uint64_t>(screen);
         sliderFn.capture[1] = static_cast<uint64_t>(slot);
-        fnAddWidget(cfg, 0, kWidgetTypeSlider, &sliderFn);
+        fnAddWidget(cfg, kTabIdxGameplay, kWidgetTypeSlider, &sliderFn);
     }
 
     LogInfo("[Menu] Injected 1 sub-menu button + 1 back button + %d camera FOV sliders into Options -> Gameplay.", CAM_COUNT);
 
-    // 3. Inject "HUD Motion" sub-menu (1 button at TOP + 1 back button + 4 sliders at tail) into Tab 2 (On-Screen Display)
+    // 3. Inject "HUD Motion", global HUD Layout controls, and per-element submenus into Tab 2 (On-Screen Display)
     if (tabCount > kTabIdxOsd) {
         ptrdiff_t origOsdRows = 0;
         if (cfg->tabsBegin[kTabIdxOsd].begin && cfg->tabsBegin[kTabIdxOsd].end &&
             cfg->tabsBegin[kTabIdxOsd].end >= cfg->tabsBegin[kTabIdxOsd].begin) {
             origOsdRows = cfg->tabsBegin[kTabIdxOsd].end - cfg->tabsBegin[kTabIdxOsd].begin;
         }
-        g_ui.expectedOsdCount = origOsdRows;
 
-        // Append our new rows FIRST (so Tab 2 vector reallocation finishes before shifting/wrapping entries)
+        // Append all new Tab 2 entries FIRST so vector reallocation completes before reordering/wrapping:
+        constexpr ptrdiff_t kSharedElemCtrlCount = 16; // TeammateInfoMode, DriverIcon, Anchor, Align, TimingAlign, Mirror, PosX, PosY, Scale, MinimapType, AutoRotate, BgOpacity, Radius, IconSize, AutoScaleIcons, Reset
+        constexpr ptrdiff_t kAddedOsdEntries     = 1 + 6 + HUD_ELEM_COUNT + 6 + 1 + kSharedElemCtrlCount;
+        const ptrdiff_t idxMotionBtn  = origOsdRows;
+        const ptrdiff_t idxGlobals    = idxMotionBtn + 1;
+        const ptrdiff_t idxElemBtns   = idxGlobals + 6;
+        const ptrdiff_t idxMotionSub  = idxElemBtns + HUD_ELEM_COUNT;
+        const ptrdiff_t idxElemBack   = idxMotionSub + 6;
+        const ptrdiff_t idxElemShared = idxElemBack + 1;
+
+        auto addLayoutCombo = [&](HudLayoutComboKind kind) {
+            CmuiFunc fn{};
+            fn.vtable = &g_hudLayoutComboFactoryVtable;
+            fn.capture[0] = reinterpret_cast<uint64_t>(screen);
+            fn.capture[1] = static_cast<uint64_t>(kind);
+            fnAddWidget(cfg, kTabIdxOsd, kWidgetTypeCombo, &fn);
+        };
+        auto addLayoutSlider = [&](HudLayoutSliderKind kind) {
+            CmuiFunc fn{};
+            fn.vtable = &g_hudLayoutSliderFactoryVtable;
+            fn.capture[0] = reinterpret_cast<uint64_t>(screen);
+            fn.capture[1] = static_cast<uint64_t>(kind);
+            fnAddWidget(cfg, kTabIdxOsd, kWidgetTypeSlider, &fn);
+        };
+
+        // 3a. HUD Motion button
         CmuiFunc hudMotionBtnFn{};
         hudMotionBtnFn.vtable = &g_hudMotionBtnFactoryVtable;
         hudMotionBtnFn.capture[0] = reinterpret_cast<uint64_t>(screen);
         fnAddWidget(cfg, kTabIdxOsd, kWidgetTypeButton, &hudMotionBtnFn);
 
+        // 3b. 6 global HUD Layout controls (live directly on main OSD tab)
+        addLayoutCombo(HUD_LAYOUT_COMBO_ENABLED);
+        addLayoutSlider(HUD_LAYOUT_SLIDER_GLOBAL_SCALE);
+        addLayoutSlider(HUD_LAYOUT_SLIDER_SAFE_WIDTH);
+        addLayoutSlider(HUD_LAYOUT_SLIDER_SAFE_HEIGHT);
+        addLayoutCombo(HUD_LAYOUT_COMBO_PREVENT_OVERLAP);
+        addLayoutCombo(HUD_LAYOUT_COMBO_PREVIEW_MODE);
+
+        // 3c. 13 per-element submenu buttons (in HudElementSlot 0..12 order; reordered clockwise below)
+        for (int slot = 0; slot < HUD_ELEM_COUNT; ++slot) {
+            CmuiFunc elemBtnFn{};
+            elemBtnFn.vtable = &g_hudElemBtnFactoryVtable;
+            elemBtnFn.capture[0] = reinterpret_cast<uint64_t>(screen);
+            elemBtnFn.capture[1] = static_cast<uint64_t>(slot);
+            fnAddWidget(cfg, kTabIdxOsd, kWidgetTypeButton, &elemBtnFn);
+        }
+
+        // 3d. Hidden HUD Motion submenu rows (< Back, 4 sliders, Rotation)
         CmuiFunc hudMotionBackFn{};
         hudMotionBackFn.vtable = &g_hudMotionBackBtnFactoryVtable;
         hudMotionBackFn.capture[0] = reinterpret_cast<uint64_t>(screen);
@@ -1351,7 +3022,6 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
             fnAddWidget(cfg, kTabIdxOsd, kWidgetTypeSlider, &sliderFn);
         }
 
-        // Append native "Rotation" boolean toggle right after the 4 HUD motion sliders
         {
             EngineUiString label{};
             constexpr const char kRotLabel[] = "Rotation";
@@ -1381,28 +3051,149 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
             }
         }
 
-        // Move "HUD Motion" button from index origOsdRows to index 0 (very top of OSD tab)
-        // using proper CmuiFunc move/destroy semantics, then wrap the vanilla OSD rows [1..origOsdRows].
+        // 3e. Hidden Per-Element submenu rows (< Back, Teammate Info, Driver Icon, Anchor, Alignment,
+        //     Timing Alignment, Mirror, PosX, PosY, Scale, Minimap Type/Rotate/Opacity/Radius/IconSize/AutoScale, Reset)
+        CmuiFunc layoutBackFn{};
+        layoutBackFn.vtable = &g_hudLayoutBackBtnFactoryVtable;
+        layoutBackFn.capture[0] = reinterpret_cast<uint64_t>(screen);
+        fnAddWidget(cfg, kTabIdxOsd, kWidgetTypeButton, &layoutBackFn);
+
+        addLayoutCombo(HUD_LAYOUT_COMBO_TEAMMATE_INFO_MODE);
+        addLayoutCombo(HUD_LAYOUT_COMBO_DRIVER_ICON);
+        addLayoutCombo(HUD_LAYOUT_COMBO_ANCHOR);
+        addLayoutCombo(HUD_LAYOUT_COMBO_ALIGN);
+        addLayoutCombo(HUD_LAYOUT_COMBO_TIMING_ALIGN);
+        addLayoutCombo(HUD_LAYOUT_COMBO_MIRROR);
+        addLayoutSlider(HUD_LAYOUT_SLIDER_POS_X);
+        addLayoutSlider(HUD_LAYOUT_SLIDER_POS_Y);
+        addLayoutSlider(HUD_LAYOUT_SLIDER_ELEM_SCALE);
+        addLayoutCombo(HUD_LAYOUT_COMBO_MINIMAP_TYPE);
+        addLayoutCombo(HUD_LAYOUT_COMBO_MINIMAP_AUTO_ROTATE);
+        addLayoutSlider(HUD_LAYOUT_SLIDER_MINIMAP_BG_OPACITY);
+        addLayoutSlider(HUD_LAYOUT_SLIDER_MINIMAP_RADIUS);
+        addLayoutSlider(HUD_LAYOUT_SLIDER_MINIMAP_ICON_SIZE);
+        addLayoutCombo(HUD_LAYOUT_COMBO_MINIMAP_ICON_AUTO_SCALE);
+
+        CmuiFunc layoutResetFn{};
+        layoutResetFn.vtable = &g_hudLayoutResetBtnFactoryVtable;
+        layoutResetFn.capture[0] = reinterpret_cast<uint64_t>(screen);
+        fnAddWidget(cfg, kTabIdxOsd, kWidgetTypeButton, &layoutResetFn);
+
+        static constexpr HudElementSlot kOsdElementOrder[HUD_ELEM_COUNT] = {
+            HUD_ELEM_RACE_POSITIONS,     // Top Left
+            HUD_ELEM_PROXIMITY,          // Top Center
+            HUD_ELEM_DRIFT_SCORE,        // Top Center
+            HUD_ELEM_RACECRAFT,          // Top Center
+            HUD_ELEM_MESSAGES,           // Top Center
+            HUD_ELEM_TIMING,             // Top Right
+            HUD_ELEM_BANKED_RACECRAFT,   // Top Right
+            HUD_ELEM_SPEEDOMETER,        // Bottom Right
+            HUD_ELEM_FLASHBACK_COUNTER,  // Bottom Left (lowest)
+            HUD_ELEM_TEAMMATE_CONTROLS,  // Bottom Left (middle)
+            HUD_ELEM_TEAMMATE_INFO,      // Bottom Left
+            HUD_ELEM_MINIMAP,            // Bottom Left (upper)
+            HUD_ELEM_OBJECTIVES,         // Center Left
+        };
+        auto applyTabWidgetOrder = [](TabEntry& tab, const std::vector<ptrdiff_t>& order, ptrdiff_t total) {
+            if (static_cast<ptrdiff_t>(order.size()) != total) return;
+            std::vector<WidgetEntry> tmp(static_cast<size_t>(total));
+            for (ptrdiff_t i = 0; i < total; ++i) {
+                MoveWidgetEntry(tmp[static_cast<size_t>(i)], tab.begin[order[static_cast<size_t>(i)]]);
+            }
+            for (ptrdiff_t i = 0; i < total; ++i) {
+                MoveWidgetEntry(tab.begin[i], tmp[static_cast<size_t>(i)]);
+            }
+        };
+
+        // 3f. Reorder Tab 2 entries: "Visibility" (renamed vanilla "Full") at top, followed by HUD Motion,
+        //     6 global HUD Layout controls, HUD element submenus clockwise starting from Top Left,
+        //     remaining vanilla OSD options, and hidden submenu pools.
         TabEntry& osdTab = cfg->tabsBegin[kTabIdxOsd];
-        ptrdiff_t vanillaStart = 0;
-        if (origOsdRows > 0 && osdTab.begin && (osdTab.end - osdTab.begin) > origOsdRows) {
-            WidgetEntry btnEntry = osdTab.begin[origOsdRows]; // hudMotionBtn uses CopyQword/Noop
-            for (ptrdiff_t i = origOsdRows - 1; i >= 0; --i) {
-                MoveWidgetEntry(osdTab.begin[i + 1], osdTab.begin[i]);
+        const ptrdiff_t total = (osdTab.begin && osdTab.end) ? (osdTab.end - osdTab.begin) : 0;
+        if (origOsdRows == 16 && total == origOsdRows + kAddedOsdEntries) {
+            static constexpr struct { ptrdiff_t vanillaIdx; HudElementSlot slot; } kMovedVanillaToggles[] = {
+                { 1,  HUD_ELEM_MINIMAP },
+                { 3,  HUD_ELEM_SPEEDOMETER },
+                { 4,  HUD_ELEM_TIMING },
+                { 5,  HUD_ELEM_RACE_POSITIONS },
+                { 7,  HUD_ELEM_MESSAGES },
+                { 9,  HUD_ELEM_PROXIMITY },
+                { 10, HUD_ELEM_FLASHBACK_COUNTER },
+                { 11, HUD_ELEM_TEAMMATE_CONTROLS },
+                { 12, HUD_ELEM_DRIFT_SCORE },
+            };
+            static constexpr ptrdiff_t kKeptVanillaIndices[] = { 0, 2, 6, 8, 13, 14, 15 };
+
+            for (const auto& m : kMovedVanillaToggles) {
+                WidgetEntry& entry = osdTab.begin[m.vanillaIdx];
+                if (entry.factory.vtable && entry.factory.vtable != &g_osdMovedToggleSpyVtable) {
+                    entry.factory.capture[6] = static_cast<uint64_t>(m.slot);
+                    entry.factory.capture[7] = reinterpret_cast<uint64_t>(entry.factory.vtable);
+                    entry.factory.vtable = &g_osdMovedToggleSpyVtable;
+                }
             }
-            osdTab.begin[0] = btnEntry;
-            vanillaStart = 1;
-        }
-        for (ptrdiff_t i = vanillaStart; i < vanillaStart + origOsdRows; ++i) {
-            WidgetEntry& entry = osdTab.begin[i];
-            if (entry.factory.vtable && entry.factory.vtable != &g_osdRowSpyVtable) {
-                entry.factory.capture[7] = reinterpret_cast<uint64_t>(entry.factory.vtable);
-                entry.factory.vtable = &g_osdRowSpyVtable;
+            for (ptrdiff_t idx : kKeptVanillaIndices) {
+                WidgetEntry& entry = osdTab.begin[idx];
+                if (entry.factory.vtable && entry.factory.vtable != &g_osdRowSpyVtable) {
+                    entry.factory.capture[7] = reinterpret_cast<uint64_t>(entry.factory.vtable);
+                    entry.factory.vtable = &g_osdRowSpyVtable;
+                }
             }
+            g_ui.expectedOsdCount = static_cast<ptrdiff_t>(std::size(kKeptVanillaIndices));
+
+            std::vector<ptrdiff_t> order;
+            order.reserve(static_cast<size_t>(total));
+
+            // Main OSD tab rows:
+            //   1. Visibility (renamed vanilla "Full" master combo) at very top
+            order.push_back(0);
+            //   2. HUD Motion + 6 global HUD Layout controls
+            order.push_back(idxMotionBtn);
+            for (ptrdiff_t i = 0; i < 6; ++i) order.push_back(idxGlobals + i);
+            //   3. HUD element submenus in clockwise screen order starting from Top Left
+            for (HudElementSlot s : kOsdElementOrder) order.push_back(idxElemBtns + s);
+            //   4. Remaining non-element vanilla OSD rows (ending with Notification Duration -> OsdBottomDown)
+            order.push_back(2);                                         // Driver Tags
+            order.push_back(6);                                         // Notifications
+            order.push_back(8);                                         // Rear View Mirror
+            order.push_back(13);                                        // Screen Filters
+            order.push_back(14);                                        // Gameplay Notifications
+            order.push_back(15);                                        // Notification Duration
+
+            // Hidden HUD Motion submenu (6 rows)
+            for (ptrdiff_t i = 0; i < 6; ++i) order.push_back(idxMotionSub + i);
+
+            // Hidden Per-Element submenu pool (< Back, 9 moved vanilla toggles, 16 shared controls)
+            order.push_back(idxElemBack);
+            for (const auto& m : kMovedVanillaToggles) order.push_back(m.vanillaIdx);
+            for (ptrdiff_t i = 0; i < kSharedElemCtrlCount; ++i) order.push_back(idxElemShared + i);
+
+            applyTabWidgetOrder(osdTab, order, total);
+        } else if (origOsdRows > 0 && total == origOsdRows + kAddedOsdEntries) {
+            // Fallback if vanilla OSD row count ever differs from 16: keep all vanilla rows on OSD tab
+            g_ui.expectedOsdCount = origOsdRows;
+            for (ptrdiff_t i = 0; i < origOsdRows; ++i) {
+                WidgetEntry& entry = osdTab.begin[i];
+                if (entry.factory.vtable && entry.factory.vtable != &g_osdRowSpyVtable) {
+                    entry.factory.capture[7] = reinterpret_cast<uint64_t>(entry.factory.vtable);
+                    entry.factory.vtable = &g_osdRowSpyVtable;
+                }
+            }
+            std::vector<ptrdiff_t> order;
+            order.reserve(static_cast<size_t>(total));
+            order.push_back(0);
+            order.push_back(idxMotionBtn);
+            for (ptrdiff_t i = 0; i < 6; ++i) order.push_back(idxGlobals + i);
+            for (HudElementSlot s : kOsdElementOrder) order.push_back(idxElemBtns + s);
+            for (ptrdiff_t i = 1; i < origOsdRows; ++i) order.push_back(i);
+            for (ptrdiff_t i = 0; i < 6; ++i) order.push_back(idxMotionSub + i);
+            order.push_back(idxElemBack);
+            for (ptrdiff_t i = 0; i < kSharedElemCtrlCount; ++i) order.push_back(idxElemShared + i);
+            applyTabWidgetOrder(osdTab, order, total);
         }
 
-        LogInfo("[Menu] Injected 'HUD Motion' at top + 1 back + %d sliders + 'Rotation' toggle into Options -> Gameplay -> OSD (origOsdRows=%td).",
-                HUD_MOTION_COUNT, origOsdRows);
+        LogInfo("[Menu] Injected HUD Motion, global HUD Layout controls & %d per-element submenus into OSD tab (origOsdRows=%td).",
+                HUD_ELEM_COUNT, origOsdRows);
     }
 }
 
@@ -1429,9 +3220,16 @@ void Hook_OnBack(void* capture) {
         SetHudMotionSubmenuOpen(false);
         return;
     }
+    if (g_ui.activeHudElemSubmenu >= 0) {
+        SetHudElemSubmenuOpen(-1);
+        return;
+    }
+    HideHudLayoutPreview();
+    g_ui.previewCurrentlyShown = false;
     void* screen = capture ? *reinterpret_cast<void* const*>(capture) : g_ui.currentScreen;
     if (!HasVanillaUnsavedChanges(screen)) {
         RevertUnsavedHudMotionChanges();
+        RevertUnsavedHudLayoutChanges();
     }
     auto fnOrigBack = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnBack);
     fnOrigBack(capture);
@@ -1441,9 +3239,10 @@ void Hook_OnApply(void* capture) {
     CloseOptionsComboDropdown(g_ui.currentScreen);
     SaveAllCameraFovsToIni();
     SaveAllHudMotionToIni();
+    SaveHudLayoutToIni();
     SnapshotSavedFovs();
     SyncSlidersFromSettings();
-    LogInfo("[Menu] Applied and saved Camera FOV & HUD Motion settings to INI.");
+    LogInfo("[Menu] Applied and saved Camera FOV, HUD Motion & HUD Layout settings to INI.");
     auto fnOrigApply = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnApply);
     fnOrigApply(capture);
     void* screen = capture ? *reinterpret_cast<void* const*>(capture) : g_ui.currentScreen;
@@ -1454,6 +3253,9 @@ void Hook_OnRestoreDefaults(void* capture) {
     CloseOptionsComboDropdown(g_ui.currentScreen);
     RestoreAllCamerasToVanilla();
     RestoreAllHudMotionToDefaults();
+    GetSettings().hudLayout.ResetToDefaults();
+    NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
+    SaveHudLayoutToIni();
     SnapshotSavedFovs();
     SyncSlidersFromSettings();
     auto fnOrigRestore = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnRestoreDefaults);
@@ -1497,8 +3299,21 @@ bool InstallGameplayFovMenuHooks(uintptr_t exeBase) {
     void* origCopyQword = reinterpret_cast<void*>(exeBase + kRvaCopyQwordFn);
 
     // Initialize our static DLL-hosted CmuiFunc vtables
+    InitHudLayoutPreview(exeBase);
     g_fovFormatterVtable = {
         reinterpret_cast<void*>(exeBase + kRvaOrigFovFormatterInvoke),
+        origNoop,
+        origNoop,
+        origNoop
+    };
+    g_hudPosFormatterVtable = {
+        reinterpret_cast<void*>(&Hook_HudPosFormatterInvoke),
+        origNoop,
+        origNoop,
+        origNoop
+    };
+    g_hudScaleFormatterVtable = {
+        reinterpret_cast<void*>(&Hook_HudScaleFormatterInvoke),
         origNoop,
         origNoop,
         origNoop
@@ -1549,6 +3364,12 @@ bool InstallGameplayFovMenuHooks(uintptr_t exeBase) {
         reinterpret_cast<void*>(&Hook_OsdRowSpyInvoke),
         reinterpret_cast<void*>(&Hook_OsdRowSpyCopy),
         reinterpret_cast<void*>(&Hook_OsdRowSpyMove),
+        reinterpret_cast<void*>(&Hook_OsdRowSpyDestroy)
+    };
+    g_osdMovedToggleSpyVtable = {
+        reinterpret_cast<void*>(&Hook_OsdMovedToggleSpyInvoke),
+        reinterpret_cast<void*>(&Hook_OsdMovedToggleSpyCopy),
+        reinterpret_cast<void*>(&Hook_OsdMovedToggleSpyMove),
         reinterpret_cast<void*>(&Hook_OsdRowSpyDestroy)
     };
     g_hudMotionBtnFactoryVtable = {
@@ -1605,10 +3426,70 @@ bool InstallGameplayFovMenuHooks(uintptr_t exeBase) {
         reinterpret_cast<void*>(&Hook_OsdRowSpyMove),
         reinterpret_cast<void*>(&Hook_OsdRowSpyDestroy)
     };
+    g_hudElemBtnFactoryVtable = {
+        reinterpret_cast<void*>(&Hook_HudElemBtnFactoryInvoke),
+        reinterpret_cast<void*>(&CopyCapture2),
+        reinterpret_cast<void*>(&CopyCapture2),
+        reinterpret_cast<void*>(&NoopDestroy)
+    };
+    g_hudLayoutBackBtnFactoryVtable = {
+        reinterpret_cast<void*>(&Hook_HudLayoutBackBtnFactoryInvoke),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    };
+    g_hudLayoutResetBtnFactoryVtable = {
+        reinterpret_cast<void*>(&Hook_HudLayoutResetBtnFactoryInvoke),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    };
+    g_hudLayoutComboFactoryVtable = {
+        reinterpret_cast<void*>(&Hook_HudLayoutComboFactoryInvoke),
+        reinterpret_cast<void*>(&CopyCapture2),
+        reinterpret_cast<void*>(&CopyCapture2),
+        reinterpret_cast<void*>(&NoopDestroy)
+    };
+    g_hudLayoutSliderFactoryVtable = {
+        reinterpret_cast<void*>(&Hook_HudLayoutSliderFactoryInvoke),
+        reinterpret_cast<void*>(&CopyCapture2),
+        reinterpret_cast<void*>(&CopyCapture2),
+        reinterpret_cast<void*>(&NoopDestroy)
+    };
+    g_openHudElemClickVtable = {
+        reinterpret_cast<void*>(&Hook_OpenHudElemClick),
+        reinterpret_cast<void*>(&CopyCapture2),
+        reinterpret_cast<void*>(&CopyCapture2),
+        reinterpret_cast<void*>(&NoopDestroy)
+    };
+    g_closeHudElemClickVtable = {
+        reinterpret_cast<void*>(&Hook_CloseHudElemClick),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    };
+    g_resetHudLayoutElemClickVtable = {
+        reinterpret_cast<void*>(&Hook_ResetHudLayoutElemClick),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    };
+    g_hudLayoutComboChangedVtable = {
+        reinterpret_cast<void*>(&Hook_OnHudLayoutComboChanged),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    };
+    g_hudLayoutSliderChangedVtable = {
+        reinterpret_cast<void*>(&Hook_OnHudLayoutSliderChanged),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    };
     g_customHoverInfoVtable = {
         reinterpret_cast<void*>(&Hook_CustomHoverInfo),
-        reinterpret_cast<void*>(&CopyCapture4),
-        reinterpret_cast<void*>(&CopyCapture4),
+        reinterpret_cast<void*>(&CopyCapture5),
+        reinterpret_cast<void*>(&CopyCapture5),
         reinterpret_cast<void*>(&NoopDestroy)
     };
     g_customNavWrapVtable = {
@@ -1662,8 +3543,35 @@ bool InstallGameplayFovMenuHooks(uintptr_t exeBase) {
         reinterpret_cast<void*>(&Hook_SmartDownWrap)
     );
 
-    LogInfo("[Menu] Installed Denuvo-safe .srdata hooks for Options -> Gameplay -> Field of View.");
+    LogInfo("[Menu] Installed Denuvo-safe .srdata hooks for Options -> Gameplay (FOV, HUD Motion & HUD Layout).");
     return true;
+}
+
+void OnGameplayOptionsTick(void* screen) {
+    if (!screen || screen != g_ui.currentScreen) {
+        return;
+    }
+
+    if (!ShouldShowHudLayoutPreview(screen)) {
+        if (g_ui.previewCurrentlyShown) {
+            HideHudLayoutPreview();
+            g_ui.previewCurrentlyShown = false;
+        }
+        return;
+    }
+
+    const float aspect = GetHudViewportAspectRatio();
+    const bool needsMeasuredSync = g_ui.previewCurrentlyShown && HudLayoutPreviewNeedsMeasuredSync();
+    if (!g_ui.previewCurrentlyShown || std::fabs(aspect - g_ui.lastPreviewAspect) > 0.005f || needsMeasuredSync) {
+        g_ui.previewCurrentlyShown = true;
+        g_ui.lastPreviewAspect = aspect;
+        if (g_ui.activeHudElemSubmenu >= 0 && !needsMeasuredSync) {
+            SyncHudLayoutControlsFromSettings(true);
+        } else {
+            UpdateHudLayoutPreview(screen, GetSettings().hudLayout,
+                                   GetCurrentPreviewSlot(), -1, HUD_EDIT_AXIS_BOTH);
+        }
+    }
 }
 
 } // namespace glmod

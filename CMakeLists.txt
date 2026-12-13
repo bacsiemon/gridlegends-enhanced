@@ -43,8 +43,13 @@ set(GL_MOD_SOURCES
     # Gameplay bug fixes
     dll/fixes/sponsor_progress_fix.cpp
 
-    # HUD motion
+    # HUD motion & customizable layout
     dll/hud/hud_motion.cpp
+    dll/hud/hud_element_align.cpp
+    dll/hud/minimap_circle.cpp
+    dll/hud/minimap_behavior.cpp
+    dll/hud/hud_layout.cpp
+    dll/hud/hud_layout_preview.cpp
 
     # Native menus & boot flow
     dll/menus/options_combo_ui.cpp

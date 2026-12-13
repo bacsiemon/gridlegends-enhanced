@@ -1,9 +1,11 @@
 #include "camera/fov_controller.h"
-#include "core/logger.h"
+#include "core/d3d12_proxy.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <unknwn.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -19,6 +21,12 @@ namespace {
 
 HMODULE g_selfModule = nullptr;
 HMODULE g_realD3D12 = nullptr;
+std::atomic<void*> g_d3d12Device{nullptr};
+
+// IID_ID3D12Device = {189819f1-1db6-4b57-be54-1821339b85f7}
+constexpr GUID kIidId3d12Device = {
+    0x189819f1u, 0x1db6u, 0x4b57u, {0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7}
+};
 
 using FnD3D12CreateDevice = HRESULT(WINAPI*)(void* pAdapter, uint32_t minimumFeatureLevel, const void* riid, void** ppDevice);
 
@@ -80,6 +88,13 @@ HRESULT WINAPI Proxy_D3D12CreateDevice(void* pAdapter, uint32_t minimumFeatureLe
     }
     HRESULT hr = realFn(pAdapter, minimumFeatureLevel, riid, ppDevice);
     if (SUCCEEDED(hr) && ppDevice != nullptr && *ppDevice != nullptr) {
+        // Capture the real ID3D12Device* (non-owning) without wrapping COM vtables.
+        void* devPtr = nullptr;
+        auto* unk = static_cast<IUnknown*>(*ppDevice);
+        if (SUCCEEDED(unk->QueryInterface(kIidId3d12Device, &devPtr)) && devPtr != nullptr) {
+            g_d3d12Device.store(devPtr, std::memory_order_release);
+            static_cast<IUnknown*>(devPtr)->Release();
+        }
         // Launch background worker lazily after D3D12 initialization (post-Denuvo unpack).
         glmod::StartModWorker(g_selfModule);
     }
@@ -87,6 +102,14 @@ HRESULT WINAPI Proxy_D3D12CreateDevice(void* pAdapter, uint32_t minimumFeatureLe
 }
 
 } // extern "C"
+
+namespace glmod {
+
+void* GetGameD3D12Device() {
+    return g_d3d12Device.load(std::memory_order_acquire);
+}
+
+} // namespace glmod
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {

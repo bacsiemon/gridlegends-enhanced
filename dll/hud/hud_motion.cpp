@@ -1,4 +1,5 @@
 #include "hud/hud_motion.h"
+#include "hud/hud_layout.h"
 #include "config/settings.h"
 #include "core/logger.h"
 
@@ -843,6 +844,12 @@ void Hook_HudScreenUpdate(void* screen, float dt) {
         }
     }
     if (inst) {
+        if (IsHudLayoutRuntimeActive() && !inst->targetCached) {
+            TryCacheHudTarget(*inst);
+        }
+        if (inst->visCtrl) {
+            UpdateHudLayoutForScreen(screen, inst->visCtrl, kHudFactories[inst->factoryIdx].name);
+        }
         UpdateHudMotionForInstance(*inst, dt);
     }
 }
@@ -851,6 +858,7 @@ void* Hook_HudScreenDtor(void* screen, uint32_t flags) {
     ActiveHudInstance* inst = FindActiveHud(screen);
     void* origVt = nullptr;
     if (inst) {
+        OnHudScreenDestroyedForLayout(screen);
         RestoreToBaseline(*inst, true);
         origVt = inst->origVtable;
         if (origVt) {
@@ -985,6 +993,7 @@ bool InstallHudMotionHooks(uintptr_t exeBase) {
     g_exeBase = exeBase;
 
     SyncHudMotionAtomicsFromSettings();
+    InitHudLayout(exeBase);
     InstallAllHudFactoryHooksImpl(exeBase, std::make_index_sequence<kHudFactories.size()>{});
 
     LogInfo("[HUD] Installed Denuvo-safe .srdata HUD motion hooks for all %zu HUD screen factories.",

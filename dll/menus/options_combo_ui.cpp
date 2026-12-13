@@ -1,4 +1,5 @@
 #include "menus/options_combo_ui.h"
+#include "menus/gameplay_fov_menu.h"
 #include "core/logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -2125,6 +2126,8 @@ void Hook_ComboUpdate(void* widget, float dt, void* inputCtx) {
             reinterpret_cast<FnControlUpdate>(origUpdate)(widget, dt, inputCtx);
         }
     }
+
+    OnGameplayOptionsTick(rec->screen);
 
     // 2. Keep Switch / Chevron visuals synced live (handles presets & Restore Defaults automatically)
     bool focused = false;

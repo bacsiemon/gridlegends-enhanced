@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -27,9 +28,14 @@ std::string Trim(const std::string& s) {
     return s.substr(start, end - start);
 }
 
+std::string ToLowerCopy(const std::string& s) {
+    std::string out = s;
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
 bool ParseBool(const std::string& val, bool fallback) {
-    std::string lower = val;
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const std::string lower = ToLowerCopy(val);
     if (lower == "1" || lower == "true" || lower == "yes" || lower == "on") return true;
     if (lower == "0" || lower == "false" || lower == "no" || lower == "off") return false;
     return fallback;
@@ -56,6 +62,170 @@ float SanitizeHudMotion(float v) {
     return std::clamp(v, kHudMotionMin, kHudMotionMax);
 }
 
+float SanitizeSteppedFloat(float v, float minVal, float maxVal, float step) {
+    const float clamped = std::clamp(v, minVal, maxVal);
+    return std::round(clamped / step) * step;
+}
+
+float SanitizeHudScalePct(float v) {
+    return SanitizeSteppedFloat(v, kHudScaleMinPct, kHudScaleMaxPct, kHudScaleStepPct);
+}
+
+float SanitizeHudSafeZonePct(float v, float minPct) {
+    return SanitizeSteppedFloat(v, minPct, kHudSafeZoneMaxPct, kHudSafeZoneStepPct);
+}
+
+float SanitizeHudMinimapRadiusPct(float v) {
+    return SanitizeSteppedFloat(v, kHudMinimapRadiusMinPct, kHudMinimapRadiusMaxPct, kHudMinimapRadiusStepPct);
+}
+
+float SanitizeHudMinimapIconSizePct(float v) {
+    return SanitizeSteppedFloat(v, kHudMinimapIconSizeMinPct, kHudMinimapIconSizeMaxPct, kHudMinimapIconSizeStepPct);
+}
+
+float SanitizeHudMinimapBgOpacityPct(float v) {
+    return SanitizeSteppedFloat(v, kHudMinimapBgOpacityMinPct, kHudMinimapBgOpacityMaxPct, kHudMinimapBgOpacityStepPct);
+}
+
+template <typename Enum, typename Table>
+bool MatchOptionTable(const std::string& lo, const Table& table, Enum* out) {
+    for (size_t i = 0; i < table.size(); ++i) {
+        if (lo == ToLowerCopy(table[i].iniName) || lo == ToLowerCopy(table[i].label)) {
+            if (out) *out = static_cast<Enum>(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ParseHudAnchor(const std::string& token, HudAnchor* out) {
+    return MatchOptionTable(ToLowerCopy(Trim(token)), kHudAnchors, out);
+}
+
+bool ParseHudPreviewMode(const std::string& token, HudPreviewMode* out) {
+    return MatchOptionTable(ToLowerCopy(Trim(token)), kHudPreviewModes, out);
+}
+
+bool ParseHudContentAlign(const std::string& token, HudContentAlign* out) {
+    std::string lo = ToLowerCopy(Trim(token));
+    if (lo == "centre") lo = "center";
+    if (lo == "center (space)" || lo == "centerspace") lo = "center";
+    if (lo == "centreline" || lo == "center (line)" || lo == "centerline") lo = "centerline";
+    return MatchOptionTable(lo, kHudContentAligns, out);
+}
+
+bool ParseHudMirrorMode(const std::string& token, HudMirrorMode* out) {
+    std::string lo = ToLowerCopy(Trim(token));
+    if (lo == "right" || lo == "true" || lo == "1" || lo == "yes") lo = "on";
+    if (lo == "left" || lo == "center" || lo == "centre" || lo == "false" || lo == "0" || lo == "no") lo = "off";
+    return MatchOptionTable(lo, kHudMirrorModes, out);
+}
+
+bool ParseHudTeammateInfoMode(const std::string& token, HudTeammateInfoMode* out) {
+    std::string lo = ToLowerCopy(Trim(token));
+    if (lo == "withcontrols" || lo == "belowdpadcontrols") lo = "belowcontrols";
+    if (lo == "separate") lo = "floating";
+    return MatchOptionTable(lo, kHudTeammateInfoModes, out);
+}
+
+bool ParseHudDriverIconMode(const std::string& token, HudDriverIconMode* out) {
+    std::string lo = ToLowerCopy(Trim(token));
+    if (lo == "hang" || lo == "overhang" || lo == "outside") lo = "hanging";
+    if (lo == "insiderow" || lo == "inside row" || lo == "inside" || lo == "inline") lo = "beforename";
+    if (lo == "aftertimer" || lo == "after timer" || lo == "endofrow" || lo == "end of row" || lo == "rowend" || lo == "row end") lo = "aftergap";
+    return MatchOptionTable(lo, kHudDriverIconModes, out);
+}
+
+bool ParseHudMinimapType(const std::string& token, HudMinimapType* out) {
+    std::string lo = ToLowerCopy(Trim(token));
+    if (lo == "expanded" || lo == "circle" || lo == "circle expanded") lo = "circleexpanded";
+    if (lo == "full" || lo == "gt" || lo == "granturismo" || lo == "gran turismo" || lo == "full view") lo = "fullview";
+    return MatchOptionTable(lo, kHudMinimapTypes, out);
+}
+
+void ParseHudElementEntry(int slot, const std::string& val, HudLayoutSettings& layout) {
+    std::string trimmed = Trim(val);
+    if (trimmed.empty() || ToLowerCopy(trimmed) == "default") {
+        // Reset only per-element transform fields; preserve standalone MinimapRadius/Icon settings
+        const auto& info = kHudElementSlots[slot];
+        layout.elements[slot].customized = false;
+        layout.elements[slot].anchor = info.defaultAnchor;
+        layout.elements[slot].x = info.defaultX;
+        layout.elements[slot].y = info.defaultY;
+        layout.elements[slot].scalePct = kHudScaleDefaultPct;
+        layout.elements[slot].align = HUD_ALIGN_AUTO;
+        layout.elements[slot].mirror = HUD_MIRROR_AUTO;
+        return;
+    }
+
+    // Parse CSV: Anchor, X, Y[, Scale%[, AlignOrMirror]]
+    std::string parts[5];
+    int count = 0;
+    size_t pos = 0;
+    while (count < 5 && pos <= trimmed.size()) {
+        size_t comma = trimmed.find(',', pos);
+        if (comma == std::string::npos) {
+            parts[count++] = Trim(trimmed.substr(pos));
+            break;
+        }
+        parts[count++] = Trim(trimmed.substr(pos, comma - pos));
+        pos = comma + 1;
+    }
+
+    if (slot == HUD_ELEM_PROXIMITY) {
+        const auto& info = kHudElementSlots[slot];
+        float scalePct = kHudScaleDefaultPct;
+        if (count == 1) {
+            scalePct = SanitizeHudScalePct(ParseFloat(parts[0], kHudScaleDefaultPct));
+        } else if (count >= 4) {
+            scalePct = SanitizeHudScalePct(ParseFloat(parts[3], kHudScaleDefaultPct));
+        }
+        layout.elements[slot].anchor = info.defaultAnchor;
+        layout.elements[slot].x = info.defaultX;
+        layout.elements[slot].y = info.defaultY;
+        layout.elements[slot].align = HUD_ALIGN_AUTO;
+        layout.elements[slot].mirror = HUD_MIRROR_AUTO;
+        layout.elements[slot].scalePct = scalePct;
+        layout.elements[slot].customized = (std::fabs(scalePct - kHudScaleDefaultPct) >= 0.5f);
+        return;
+    }
+
+    HudAnchor anchor = kHudElementSlots[slot].defaultAnchor;
+    if (count < 3 || !ParseHudAnchor(parts[0], &anchor)) {
+        return;
+    }
+
+    float x = ParseFloat(parts[1], kHudElementSlots[slot].defaultX);
+    float y = ParseFloat(parts[2], kHudElementSlots[slot].defaultY);
+    float scalePct = (count >= 4) ? SanitizeHudScalePct(ParseFloat(parts[3], kHudScaleDefaultPct)) : kHudScaleDefaultPct;
+    HudContentAlign align = HUD_ALIGN_AUTO;
+    HudMirrorMode mirror = HUD_MIRROR_AUTO;
+    if (count >= 5) {
+        if (GetHudSlotAlignKind(slot) == HUD_ALIGN_KIND_MIRROR) {
+            ParseHudMirrorMode(parts[4], &mirror);
+        } else {
+            ParseHudContentAlign(parts[4], &align);
+            if (slot == HUD_ELEM_RACECRAFT) {
+                // Legacy Racecraft `Mirror` values (Off/On) -> Left/Right alignment.
+                const std::string lo = ToLowerCopy(parts[4]);
+                if (lo == "off") align = HUD_ALIGN_LEFT;
+                else if (lo == "on") align = HUD_ALIGN_RIGHT;
+            }
+            if (GetHudSlotAlignKind(slot) != HUD_ALIGN_KIND_TIMING && align == HUD_ALIGN_CENTER_LINE) {
+                align = HUD_ALIGN_CENTER;
+            }
+        }
+    }
+
+    layout.elements[slot].customized = true;
+    layout.elements[slot].anchor = anchor;
+    layout.elements[slot].x = std::clamp(x, -400.0f, 400.0f);
+    layout.elements[slot].y = std::clamp(y, -100.0f, 100.0f);
+    layout.elements[slot].scalePct = scalePct;
+    layout.elements[slot].align = align;
+    layout.elements[slot].mirror = mirror;
+}
+
 } // namespace
 
 ModSettings& GetSettings() {
@@ -72,6 +242,8 @@ std::wstring GetGameDirectory() {
     size_t slash = full.find_last_of(L"\\/");
     return (slash != std::wstring::npos) ? full.substr(0, slash) : L".";
 }
+
+namespace {
 
 std::wstring GetIniFilePath() {
     return GetGameDirectory() + L"\\gridlegends_enhanced.ini";
@@ -91,8 +263,8 @@ bool WriteDefaultIniIfMissing() {
 
     const char* kDefaultIni =
         "; gridlegends-enhanced configuration\n"
-        "; Adjust settings in-game under Options -> Gameplay -> Field of View\n"
-        "; and Options -> Video -> Basic.\n\n"
+        "; Adjust settings in-game under Options -> Gameplay -> Field of View,\n"
+        "; Options -> Gameplay -> On-Screen Display, and Options -> Video -> Basic.\n\n"
         "[General]\n"
         "Enabled = true\n"
         "SkipIntro = false\n"
@@ -115,12 +287,57 @@ bool WriteDefaultIniIfMissing() {
         "Motion2DVertical = 50\n"
         "Motion3D = 50\n"
         "SpeedZoomOut = 50\n"
-        "Rotation = true\n";
+        "Rotation = true\n\n"
+        "[HUDLayout]\n"
+        "; Customizable HUD element anchors, vertical-aspect positions (178x100 on 16:9), safe zone, and scales.\n"
+        "Enabled = false\n"
+        "GlobalScale = 100\n"
+        "SafeZoneWidth = 100\n"
+        "SafeZoneHeight = 100\n"
+        "MinimapRadius = 100\n"
+        "MinimapIconSize = 100\n"
+        "MinimapIconAutoScale = false\n"
+        "MinimapType = Default\n"
+        "MinimapAutoRotate = true\n"
+        "MinimapBgOpacity = 20\n"
+        "PreventOverlap = true\n"
+        "PreviewMode = Panel\n"
+        "TeammateInfoMode = BelowControls\n"
+        "DriverIcon = Default\n"
+        "; Per-element format: Anchor, X, Y, Scale%[, AlignOrMirror] (or Default)\n"
+        "; Proximity format: Scale% (or Default)\n"
+        "; Anchors: TopLeft, TopCenter, TopRight, CenterLeft, CenterRight, BottomLeft, BottomCenter, BottomRight\n"
+        "; Align: Auto, Left, Center, CenterLine (Timing), Right | Mirror: Auto, Off, On\n"
+        "Speedometer = Default\n"
+        "MiniMap = Default\n"
+        "RacePositions = Default\n"
+        "Timing = Default\n"
+        "Proximity = Default\n"
+        "FlashbackCounter = Default\n"
+        "TeammateControls = Default\n"
+        "DriftScore = Default\n"
+        "Objectives = Default\n"
+        "Racecraft = Default\n"
+        "BankedRacecraft = Default\n"
+        "Messages = Default\n"
+        "TeammateInfo = Default\n";
 
     std::fputs(kDefaultIni, f);
     std::fclose(f);
     return true;
 }
+
+bool SaveHudMotionToIni(int slot, float val) {
+    if (slot < 0 || slot >= HUD_MOTION_COUNT) return false;
+    wchar_t wKey[48]{};
+    MultiByteToWideChar(CP_UTF8, 0, kHudMotionSlots[slot].iniKey, -1, wKey, 48);
+    wchar_t wVal[32]{};
+    std::swprintf(wVal, 32, L"%.0f", SanitizeHudMotion(val));
+    const std::wstring path = GetIniFilePath();
+    return WritePrivateProfileStringW(L"HUD", wKey, wVal, path.c_str()) != 0;
+}
+
+} // namespace
 
 bool LoadSettingsFromIni() {
     WriteDefaultIniIfMissing();
@@ -178,13 +395,62 @@ bool LoadSettingsFromIni() {
                     }
                 }
             }
+        } else if (section == "HUDLayout") {
+            if (key == "Enabled") {
+                parsed.hudLayout.enabled = ParseBool(val, parsed.hudLayout.enabled);
+            } else if (key == "GlobalScale") {
+                parsed.hudLayout.globalScalePct = SanitizeHudScalePct(ParseFloat(val, kHudScaleDefaultPct));
+            } else if (key == "SafeZoneWidth") {
+                parsed.hudLayout.safeZoneWidthPct = SanitizeHudSafeZonePct(ParseFloat(val, kHudSafeZoneDefaultPct), kHudSafeZoneWidthMinPct);
+            } else if (key == "SafeZoneHeight") {
+                parsed.hudLayout.safeZoneHeightPct = SanitizeHudSafeZonePct(ParseFloat(val, kHudSafeZoneDefaultPct), kHudSafeZoneHeightMinPct);
+            } else if (key == "MinimapRadius") {
+                parsed.hudLayout.minimapRadiusPct = SanitizeHudMinimapRadiusPct(ParseFloat(val, kHudMinimapRadiusDefaultPct));
+            } else if (key == "MinimapIconSize") {
+                parsed.hudLayout.minimapIconSizePct = SanitizeHudMinimapIconSizePct(ParseFloat(val, kHudMinimapIconSizeDefaultPct));
+            } else if (key == "MinimapIconAutoScale") {
+                parsed.hudLayout.minimapIconAutoScale = ParseBool(val, kHudMinimapIconAutoScaleDefault);
+            } else if (key == "MinimapType") {
+                HudMinimapType mt = parsed.hudLayout.minimapType;
+                if (ParseHudMinimapType(val, &mt)) {
+                    parsed.hudLayout.minimapType = mt;
+                }
+            } else if (key == "MinimapAutoRotate") {
+                parsed.hudLayout.minimapAutoRotate = ParseBool(val, kHudMinimapAutoRotateDefault);
+            } else if (key == "MinimapBgOpacity") {
+                parsed.hudLayout.minimapBgOpacityPct = SanitizeHudMinimapBgOpacityPct(ParseFloat(val, kHudMinimapBgOpacityDefaultPct));
+            } else if (key == "PreventOverlap") {
+                parsed.hudLayout.preventOverlap = ParseBool(val, parsed.hudLayout.preventOverlap);
+            } else if (key == "PreviewMode") {
+                HudPreviewMode pm = parsed.hudLayout.previewMode;
+                if (ParseHudPreviewMode(val, &pm)) {
+                    parsed.hudLayout.previewMode = pm;
+                }
+            } else if (key == "TeammateInfoMode") {
+                HudTeammateInfoMode tm = parsed.hudLayout.teammateInfoMode;
+                if (ParseHudTeammateInfoMode(val, &tm)) {
+                    parsed.hudLayout.teammateInfoMode = tm;
+                }
+            } else if (key == "DriverIcon") {
+                HudDriverIconMode dm = parsed.hudLayout.driverIconMode;
+                if (ParseHudDriverIconMode(val, &dm)) {
+                    parsed.hudLayout.driverIconMode = dm;
+                }
+            } else {
+                for (int i = 0; i < HUD_ELEM_COUNT; ++i) {
+                    if (key == kHudElementSlots[i].iniKey) {
+                        ParseHudElementEntry(i, val, parsed.hudLayout);
+                        break;
+                    }
+                }
+            }
         }
     }
 
     parsed.pollIntervalMs = std::clamp(parsed.pollIntervalMs, 1, 100);
     g_settings = parsed;
     LogInfo(
-        "Loaded settings: enabled=%d skipIntro=%d fixSponsorProgress=%d keepSponsorProgressOnSwitch=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f Roll=%d)",
+        "Loaded settings: enabled=%d skipIntro=%d fixSponsorProgress=%d keepSponsorProgressOnSwitch=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f Roll=%d) | HUDLayout(en=%d scale=%.0f%% safe=%.0f%%x%.0f%% mapRad=%.0f%% mapIcon=%.0f%% auto=%d mapType=%s mapRot=%d mapBg=%.0f%% overlap=%d preview=%s)",
         g_settings.enabled ? 1 : 0,
         g_settings.skipIntro ? 1 : 0,
         g_settings.fixSponsorProgress ? 1 : 0,
@@ -200,7 +466,19 @@ bool LoadSettingsFromIni() {
         g_settings.hudMotion[HUD_MOTION_2D_VERTICAL],
         g_settings.hudMotion[HUD_MOTION_3D],
         g_settings.hudMotion[HUD_MOTION_SPEED_ZOOM],
-        g_settings.hudMotionRoll ? 1 : 0
+        g_settings.hudMotionRoll ? 1 : 0,
+        g_settings.hudLayout.enabled ? 1 : 0,
+        g_settings.hudLayout.globalScalePct,
+        g_settings.hudLayout.safeZoneWidthPct,
+        g_settings.hudLayout.safeZoneHeightPct,
+        g_settings.hudLayout.minimapRadiusPct,
+        g_settings.hudLayout.minimapIconSizePct,
+        g_settings.hudLayout.minimapIconAutoScale ? 1 : 0,
+        kHudMinimapTypes[static_cast<size_t>(g_settings.hudLayout.minimapType) % HUD_MINIMAP_TYPE_COUNT].iniName,
+        g_settings.hudLayout.minimapAutoRotate ? 1 : 0,
+        g_settings.hudLayout.minimapBgOpacityPct,
+        g_settings.hudLayout.preventOverlap ? 1 : 0,
+        kHudPreviewModes[static_cast<size_t>(g_settings.hudLayout.previewMode) % HUD_PREVIEW_COUNT].iniName
     );
     return true;
 }
@@ -230,16 +508,6 @@ bool SaveAllCameraFovsToIni() {
     return ok;
 }
 
-bool SaveHudMotionToIni(int slot, float val) {
-    if (slot < 0 || slot >= HUD_MOTION_COUNT) return false;
-    wchar_t wKey[48]{};
-    MultiByteToWideChar(CP_UTF8, 0, kHudMotionSlots[slot].iniKey, -1, wKey, 48);
-    wchar_t wVal[32]{};
-    std::swprintf(wVal, 32, L"%.0f", SanitizeHudMotion(val));
-    const std::wstring path = GetIniFilePath();
-    return WritePrivateProfileStringW(L"HUD", wKey, wVal, path.c_str()) != 0;
-}
-
 bool SaveAllHudMotionToIni() {
     bool ok = true;
     const auto& cfg = GetSettings();
@@ -251,6 +519,84 @@ bool SaveAllHudMotionToIni() {
     const std::wstring path = GetIniFilePath();
     if (!WritePrivateProfileStringW(L"HUD", L"Rotation", cfg.hudMotionRoll ? L"true" : L"false", path.c_str())) {
         ok = false;
+    }
+    return ok;
+}
+
+bool SaveHudLayoutToIni() {
+    bool ok = true;
+    const auto& hl = GetSettings().hudLayout;
+    const std::wstring path = GetIniFilePath();
+
+    const auto writeBool = [&](const wchar_t* key, bool v) {
+        if (!WritePrivateProfileStringW(L"HUDLayout", key, v ? L"true" : L"false", path.c_str())) ok = false;
+    };
+    const auto writeRoundedPct = [&](const wchar_t* key, float v) {
+        wchar_t buf[32]{};
+        std::swprintf(buf, 32, L"%.0f", v);
+        if (!WritePrivateProfileStringW(L"HUDLayout", key, buf, path.c_str())) ok = false;
+    };
+    const auto writeAscii = [&](const wchar_t* key, const char* ascii) {
+        wchar_t buf[32]{};
+        MultiByteToWideChar(CP_UTF8, 0, ascii, -1, buf, 32);
+        if (!WritePrivateProfileStringW(L"HUDLayout", key, buf, path.c_str())) ok = false;
+    };
+
+    writeBool(L"Enabled", hl.enabled);
+    writeRoundedPct(L"GlobalScale", SanitizeHudScalePct(hl.globalScalePct));
+    writeRoundedPct(L"SafeZoneWidth", SanitizeHudSafeZonePct(hl.safeZoneWidthPct, kHudSafeZoneWidthMinPct));
+    writeRoundedPct(L"SafeZoneHeight", SanitizeHudSafeZonePct(hl.safeZoneHeightPct, kHudSafeZoneHeightMinPct));
+    writeRoundedPct(L"MinimapRadius", SanitizeHudMinimapRadiusPct(hl.minimapRadiusPct));
+    writeRoundedPct(L"MinimapIconSize", SanitizeHudMinimapIconSizePct(hl.minimapIconSizePct));
+    writeBool(L"MinimapIconAutoScale", hl.minimapIconAutoScale);
+    writeAscii(L"MinimapType", kHudMinimapTypes[static_cast<size_t>(hl.minimapType) % HUD_MINIMAP_TYPE_COUNT].iniName);
+    writeBool(L"MinimapAutoRotate", hl.minimapAutoRotate);
+    writeRoundedPct(L"MinimapBgOpacity", SanitizeHudMinimapBgOpacityPct(hl.minimapBgOpacityPct));
+    writeBool(L"PreventOverlap", hl.preventOverlap);
+    writeAscii(L"PreviewMode", kHudPreviewModes[static_cast<size_t>(hl.previewMode) % HUD_PREVIEW_COUNT].iniName);
+    writeAscii(L"TeammateInfoMode", kHudTeammateInfoModes[static_cast<size_t>(hl.teammateInfoMode) % HUD_TEAMMATE_MODE_COUNT].iniName);
+    writeAscii(L"DriverIcon", kHudDriverIconModes[static_cast<size_t>(hl.driverIconMode) % HUD_DRIVER_ICON_COUNT].iniName);
+
+    for (int i = 0; i < HUD_ELEM_COUNT; ++i) {
+        wchar_t wKey[48]{};
+        MultiByteToWideChar(CP_UTF8, 0, kHudElementSlots[i].iniKey, -1, wKey, 48);
+
+        wchar_t wVal[96]{};
+        const auto& el = hl.elements[i];
+        if (i == HUD_ELEM_PROXIMITY) {
+            const float proxScale = SanitizeHudScalePct(el.scalePct);
+            if (!el.customized || std::fabs(proxScale - kHudScaleDefaultPct) < 0.5f) {
+                std::swprintf(wVal, 96, L"Default");
+            } else {
+                std::swprintf(wVal, 96, L"%.0f", proxScale);
+            }
+        } else if (!el.customized) {
+            std::swprintf(wVal, 96, L"Default");
+        } else {
+            wchar_t wAnchor[32]{};
+            const char* anchorName = kHudAnchors[static_cast<size_t>(el.anchor) % HUD_ANCHOR_COUNT].iniName;
+            MultiByteToWideChar(CP_UTF8, 0, anchorName, -1, wAnchor, 32);
+            const HudSlotAlignKind kind = GetHudSlotAlignKind(i);
+            if (kind == HUD_ALIGN_KIND_MIRROR && el.mirror != HUD_MIRROR_AUTO) {
+                wchar_t wMir[16]{};
+                const char* mirName = kHudMirrorModes[static_cast<size_t>(el.mirror) % HUD_MIRROR_COUNT].iniName;
+                MultiByteToWideChar(CP_UTF8, 0, mirName, -1, wMir, 16);
+                std::swprintf(wVal, 96, L"%s, %.1f, %.1f, %.0f, %s",
+                              wAnchor, el.x, el.y, SanitizeHudScalePct(el.scalePct), wMir);
+            } else if ((kind == HUD_ALIGN_KIND_ALIGN || kind == HUD_ALIGN_KIND_TIMING) && el.align != HUD_ALIGN_AUTO) {
+                wchar_t wAlign[24]{};
+                const char* alignName = kHudContentAligns[static_cast<size_t>(el.align) % HUD_ALIGN_COUNT].iniName;
+                MultiByteToWideChar(CP_UTF8, 0, alignName, -1, wAlign, 24);
+                std::swprintf(wVal, 96, L"%s, %.1f, %.1f, %.0f, %s",
+                              wAnchor, el.x, el.y, SanitizeHudScalePct(el.scalePct), wAlign);
+            } else {
+                std::swprintf(wVal, 96, L"%s, %.1f, %.1f, %.0f",
+                              wAnchor, el.x, el.y, SanitizeHudScalePct(el.scalePct));
+            }
+        }
+        if (!WritePrivateProfileStringW(L"HUDLayout", wKey, wVal, path.c_str())) {
+            ok = false;
+        }
     }
     return ok;
 }
