@@ -797,7 +797,7 @@ void UpdateHudMotionForInstance(ActiveHudInstance& inst, float rawDt) {
 
                     // 4. GRID 2 Gradual Speed-Based HUD Zoom-Out (smoothstep 20..280 km/h -> 5.5..78 m/s)
                     float uSpeed = std::pow(Smoothstep(5.5f, 78.0f, k.speedSmoothed), 1.2f);
-                    targetZoomSpeed = 1.0f - sZoom * (0.085f * uSpeed);
+                    targetZoomSpeed = 1.0f - sZoom * (0.17f * uSpeed);
                 }
             }
         }
@@ -816,7 +816,7 @@ void UpdateHudMotionForInstance(ActiveHudInstance& inst, float rawDt) {
 
     const float dx   = ClampF(k.springDx.pos, -34.0f, 34.0f);
     const float dy   = ClampF(k.springDy.pos, -24.0f, 24.0f);
-    const float zoom = ClampF(k.springZoomSpeed.pos * k.springZoom3D.pos, 0.86f, 1.05f);
+    const float zoom = ClampF(k.springZoomSpeed.pos * k.springZoom3D.pos, 0.78f, 1.05f);
     const float rotZ = rotEnabled ? ClampF(k.springRotZ.pos, -6.0f, 6.0f)
                                   : ((std::fabs(k.springRotZ.pos) > 0.01f) ? ClampF(k.springRotZ.pos, -6.0f, 6.0f) : 0.0f);
 
