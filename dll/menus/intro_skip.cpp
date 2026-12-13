@@ -1,5 +1,6 @@
 #include "menus/intro_skip.h"
 #include "config/settings.h"
+#include "core/game_rvas.h"
 #include "core/logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -10,32 +11,6 @@
 
 namespace glmod {
 namespace {
-
-// Verified RVAs in GridLegends.exe (base 0x140000000, size 438845000)
-constexpr uintptr_t kRvaAudioSystemSetState      = 0x0015D100;
-constexpr uintptr_t kRvaBootFactoryMoveDefault   = 0x0026B270;
-constexpr uintptr_t kRvaBootFactoryDestroyDef    = 0x0026B4D0;
-constexpr uintptr_t kRvaSplashOnStartPressed     = 0x004E3D80; // calls 0x4E4CA0(screen), sets result=1, disables input
-constexpr uintptr_t kRvaOrigCreateAntiEpileptic  = 0x00603BE0;
-constexpr uintptr_t kRvaOrigCreateSplashScreen   = 0x00603C90;
-constexpr uintptr_t kRvaOrigCreateLegalScreen    = 0x00603EA0;
-constexpr uintptr_t kRvaOrigVideoFactoryMove     = 0x00603F50;
-constexpr uintptr_t kRvaOrigCreateVideoScreen    = 0x00603FA0;
-constexpr uintptr_t kRvaOrigVideoFactoryDestroy  = 0x00604050;
-constexpr uintptr_t kRvaAudioSystemVTable        = 0x014905C8;
-
-// Global singleton pointers in .srdata
-constexpr uintptr_t kRvaAudioSystemPtr           = 0x01A15550;
-
-// Writable .srdata BootFlow screen factory CmuiFunc vtables & MSVC init guards
-constexpr uintptr_t kRvaSrBootVideoVTable        = 0x01A8D6B8;
-constexpr uintptr_t kRvaSrBootVideoGuard         = 0x01A8D6D8;
-constexpr uintptr_t kRvaSrBootEpilepticVTable    = 0x01A8D6E0;
-constexpr uintptr_t kRvaSrBootEpilepticGuard     = 0x01A8D700;
-constexpr uintptr_t kRvaSrBootLegalVTable        = 0x01A8D708;
-constexpr uintptr_t kRvaSrBootLegalGuard         = 0x01A8D728;
-constexpr uintptr_t kRvaSrBootSplashVTable       = 0x01A8D730;
-constexpr uintptr_t kRvaSrBootSplashGuard        = 0x01A8D750;
 
 // Verified object field offsets
 constexpr uintptr_t kOffVideoCaptureParams       = 0x008; // VideoScreenParams* inside factory capture
@@ -394,8 +369,8 @@ bool InstallSkipIntroHooks(uintptr_t exeBase) {
     if (exeBase == 0) return false;
     g_exeBase = exeBase;
 
-    void* moveDefault = reinterpret_cast<void*>(exeBase + kRvaBootFactoryMoveDefault);
-    void* destroyDefault = reinterpret_cast<void*>(exeBase + kRvaBootFactoryDestroyDef);
+    void* moveDefault = reinterpret_cast<void*>(exeBase + kRvaCmuiFactoryMoveDefault);
+    void* destroyDefault = reinterpret_cast<void*>(exeBase + kRvaCmuiFactoryDestroyDefault);
 
     InstallSrdataVtableHook(
         kRvaSrBootVideoVTable,

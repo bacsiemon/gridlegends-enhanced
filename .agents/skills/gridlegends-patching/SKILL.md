@@ -11,7 +11,7 @@ description: >-
 Follow this checklist whenever creating or modifying features inside this repository:
 
 1. **Consult pre-verified maps first (skip redundant discovery)**:
-   - Read [MEMORY_MAP.md](../../../docs/MEMORY_MAP.md) and [RESEARCH_NOTES.md](../../../docs/RESEARCH_NOTES.md) before scanning memory or re-disassembling known functions.
+   - Read [MEMORY_MAP.md](../../../docs/MEMORY_MAP.md), [RESEARCH_NOTES.md](../../../docs/RESEARCH_NOTES.md), and [game_rvas.h](../../../dll/core/game_rvas.h) before scanning memory, re-disassembling known functions, or adding new RVAs.
    - Follow [PATCHING_GUIDE.md](../../PATCHING_GUIDE.md) for x64 proxy, Denuvo, SEH, and `.srdata` hooking rules.
 2. **Use the cached offline analysis tools (no need to run the game once snapshotted)**:
    - Note: Commands may run from the parent workspace folder; either `cd gridlegends-enhanced` first or call `py gridlegends-enhanced/tools/...` directly (both tools resolve paths relative to `__file__`).
@@ -44,11 +44,12 @@ Follow this checklist whenever creating or modifying features inside this reposi
      py tools/inspect_assets.py wwise-banks
      ```
    - If you ever need an ad-hoc Python snippet in `pwsh`, pipe a single-quoted here-string (`@' ... '@ | py -`) rather than `py -c "..."` to avoid PowerShell quote-escaping and Python 3.11 f-string syntax errors.
-3. **Implement hooks Denuvo-safely**:
+3. **Implement hooks Denuvo-safely (using `game_rvas.h` as the RVA SSOT)**:
    - Never modify `GridLegends.exe` on disk and never inline-patch `.udata`/`.text` code pages at runtime.
    - Prefer writable `.srdata` `CmuiFunc` vtable hooks (with MSVC static init guard `0x80000001`), SEH-protected heap data writes, or D3D12 COM wrappers.
+   - Place **all** new `GridLegends.exe` RVAs in [game_rvas.h](../../../dll/core/game_rvas.h) (`inline constexpr uintptr_t kRva*`) and reuse existing entries from there — never declare local `kRva*` constants or raw RVA hex literals in `.cpp` files. Keep struct member offsets (`kOff*`) and vtable slot indices local to each `.cpp`.
 4. **Stage, verify, and deploy**:
    - Build and verify PE32+ exports (`@99..@117`) offline first via `py build_dll.py --stage`.
    - Deploy via `py build_dll.py --apply` and `py build_dll.py --verify` only when `GridLegends.exe` is closed.
 5. **Keep docs in sync**:
-   - Update [README.md](../../../README.md) for user-facing changes and [MEMORY_MAP.md](../../../docs/MEMORY_MAP.md) / [RESEARCH_NOTES.md](../../../docs/RESEARCH_NOTES.md) for technical discoveries.
+   - Update [game_rvas.h](../../../dll/core/game_rvas.h) for any new RVAs, [README.md](../../../README.md) for user-facing changes, and [MEMORY_MAP.md](../../../docs/MEMORY_MAP.md) / [RESEARCH_NOTES.md](../../../docs/RESEARCH_NOTES.md) for technical discoveries.

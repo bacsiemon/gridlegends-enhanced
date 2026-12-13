@@ -2,6 +2,7 @@
 #include "hud/hud_element_align.h"
 #include "hud/minimap_behavior.h"
 #include "hud/minimap_circle.h"
+#include "core/game_rvas.h"
 #include "core/logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -17,13 +18,6 @@
 
 namespace glmod {
 namespace {
-
-// Verified RVAs in GridLegends.exe (base 0x140000000)
-constexpr uintptr_t kRvaFindChildById        = 0x008CE900;
-constexpr uintptr_t kRvaUiSetOpacity         = 0x008DFE30; // UIElement::SetOpacity(elem, float)
-constexpr uintptr_t kRvaElemLock             = 0x00906640; // EnterCriticalSection([elem + 0x2A0])
-constexpr uintptr_t kRvaElemUnlock           = 0x00906950; // LeaveCriticalSection([elem + 0x2A0])
-constexpr uintptr_t kRvaHudMinimapCtrlVTable = 0x014C6F60; // HudMinimapControl primary vtable (0x39FF4C)
 
 // Control & HudMinimapControl offsets (verified in 0x8E5860, 0x3A0186, 0x3A0263, 0x3A312F, 0x3A3A49)
 constexpr uintptr_t kOffControlChildrenBegin = 0x140;
@@ -423,8 +417,8 @@ bool SafeWriteElementAlignmentAndMargins(uintptr_t exeBase,
                                          uint8_t hAlign, uint8_t vAlign,
                                          float mTop, float mBot, float mLeft, float mRight) {
     if (!elem || exeBase == 0) return false;
-    auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLock);
-    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlock);
+    auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLockCS);
+    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlockCS);
     bool locked = false;
     void* mutexField = nullptr;
     __try {
@@ -462,8 +456,8 @@ bool SafeWriteElementScaleOnly(uintptr_t exeBase,
                                float scaleX, float scaleY,
                                float pivotX, float pivotY) {
     if (!elem || exeBase == 0) return false;
-    auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLock);
-    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlock);
+    auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLockCS);
+    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlockCS);
     bool locked = false;
     void* mutexField = nullptr;
     __try {
@@ -533,8 +527,8 @@ bool SafeWriteElementLayout(uintptr_t exeBase,
                             float scaleX, float scaleY,
                             float pivotX, float pivotY) {
     if (!elem || exeBase == 0) return false;
-    auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLock);
-    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlock);
+    auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLockCS);
+    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlockCS);
     bool locked = false;
     void* mutexField = nullptr;
     __try {
@@ -606,8 +600,8 @@ void PropagateLayoutAndTransformDirty(void* elem, void* parent) {
 
 bool SafeWriteElementSize(uintptr_t exeBase, void* elem, float w, float h) {
     if (!elem || exeBase == 0) return false;
-    auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLock);
-    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlock);
+    auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLockCS);
+    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlockCS);
     bool locked = false;
     void* mutexField = nullptr;
     __try {
@@ -646,8 +640,8 @@ bool SafeReadIgnoreParentTf(void* elem, uint8_t* outVal) {
 
 bool SafeWriteIgnoreParentTf(uintptr_t exeBase, void* elem, uint8_t val) {
     if (!elem || exeBase == 0) return false;
-    auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLock);
-    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlock);
+    auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLockCS);
+    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlockCS);
     bool locked = false;
     void* mutexField = nullptr;
     __try {

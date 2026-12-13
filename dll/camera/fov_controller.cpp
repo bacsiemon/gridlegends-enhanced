@@ -1,6 +1,7 @@
 #include "camera/fov_controller.h"
 #include "menus/slider_text_input.h"
 #include "config/settings.h"
+#include "core/game_rvas.h"
 #include "core/logger.h"
 #include "fixes/sponsor_progress_fix.h"
 #include "hud/hud_motion.h"
@@ -21,8 +22,6 @@
 namespace glmod {
 namespace {
 
-constexpr uintptr_t kRvaGameplayGlobal  = 0x24051B0;
-constexpr uintptr_t kRvaNeCameraVTable  = 0x182EF58;
 constexpr uintptr_t kOffActiveCamera    = 0x0E0;
 constexpr uintptr_t kOffCamNameStr      = 0x098;
 constexpr uintptr_t kOffCamOutFrustW    = 0x194;

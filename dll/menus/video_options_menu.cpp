@@ -1,6 +1,7 @@
 #include "menus/video_options_menu.h"
 #include "menus/options_combo_ui.h"
 #include "config/settings.h"
+#include "core/game_rvas.h"
 #include "core/logger.h"
 
 #include <cstddef>
@@ -9,32 +10,6 @@
 
 namespace glmod {
 namespace {
-
-// Verified RVAs in GridLegends.exe (base 0x140000000, size 438845000)
-constexpr uintptr_t kRvaNoopFn                     = 0x0007D8B0;
-constexpr uintptr_t kRvaCopyQwordFn                = 0x001D9970;
-constexpr uintptr_t kRvaSetToggleValue             = 0x00361AA0;
-constexpr uintptr_t kRvaVideoHoverAnim             = 0x00424240;
-constexpr uintptr_t kRvaOrigVideoOnApplyInvoke     = 0x00499150;
-constexpr uintptr_t kRvaOrigVideoInfoPanelInvoke   = 0x00499250;
-constexpr uintptr_t kRvaOrigVideoOnBackInvoke      = 0x004992F0;
-constexpr uintptr_t kRvaOrigVideoOnRestoreInvoke   = 0x00499410;
-constexpr uintptr_t kRvaOrigVideoTab1FirstInvoke   = 0x00499460;
-constexpr uintptr_t kRvaAddSmartScreenBoolToggle   = 0x004DF800;
-constexpr uintptr_t kRvaSetChangedOptionVis        = 0x008E0400; // Control::SetChangedOptionVisible(control, uint8_t)
-
-// Writable .srdata CmuiFunc vtable & MSVC thread-safe static init guard RVAs
-// for OptionsVideoScreen (0x1404A1FE0 & 0x1404A2910)
-constexpr uintptr_t kRvaSrVideoOnApplyVTable       = 0x01A77C28;
-constexpr uintptr_t kRvaSrVideoOnApplyGuard        = 0x01A77C48;
-constexpr uintptr_t kRvaSrVideoOnBackVTable        = 0x01A77C50;
-constexpr uintptr_t kRvaSrVideoOnBackGuard         = 0x01A77C70;
-constexpr uintptr_t kRvaSrVideoOnRestoreVTable     = 0x01A77C78;
-constexpr uintptr_t kRvaSrVideoOnRestoreGuard      = 0x01A77C98;
-constexpr uintptr_t kRvaSrVideoInfoPanelVTable     = 0x01A77CA0;
-constexpr uintptr_t kRvaSrVideoInfoPanelGuard      = 0x01A77CC0;
-constexpr uintptr_t kRvaSrVideoTab1FirstVTable     = 0x01A77FE8;
-constexpr uintptr_t kRvaSrVideoTab1FirstGuard      = 0x01A78008;
 
 struct CmuiFuncVtable {
     void* invoke;
@@ -285,7 +260,7 @@ bool InstallVideoOptionsMenuHooks(uintptr_t exeBase) {
         origNoop
     };
     g_videoHoverVtable = {
-        reinterpret_cast<void*>(exeBase + kRvaVideoHoverAnim),
+        reinterpret_cast<void*>(exeBase + kRvaMenuHoverAnim),
         origCopyQword,
         origCopyQword,
         origNoop

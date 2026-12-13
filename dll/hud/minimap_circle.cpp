@@ -1,5 +1,6 @@
 #include "hud/minimap_circle.h"
 #include "core/d3d12_proxy.h"
+#include "core/game_rvas.h"
 #include "core/logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -16,10 +17,6 @@
 
 namespace glmod {
 namespace {
-
-// Verified RVAs in GridLegends.exe (base 0x140000000)
-constexpr uintptr_t kRvaFindChildById      = 0x008CE900; // UIElement::FindChildById(parent, id)
-constexpr uintptr_t kRvaRectGetTexture     = 0x008F62C0; // RectElement::GetTexture(rect, paramName)
 
 // Verified NeCMUITexture / NeGfx2ShaderResourceView / D3D12Texture offsets:
 //   0xD59B75 / 0xD59C66: [NeCMUITexture + 0x20] = D3D12Texture* (ImageResource), [NeCMUITexture + 0x28] = SRV/view

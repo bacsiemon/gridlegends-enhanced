@@ -1,5 +1,6 @@
 #include "fixes/sponsor_progress_fix.h"
 #include "config/settings.h"
+#include "core/game_rvas.h"
 #include "core/logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -12,41 +13,15 @@
 namespace glmod {
 namespace {
 
-// Verified RVAs in GridLegends.exe (base 0x140000000, size 438845000)
-constexpr uintptr_t kRvaNoop                               = 0x0007D8B0;
-constexpr uintptr_t kRvaCopyQword                          = 0x001D9970;
-constexpr uintptr_t kRvaSponsorTileSelectInvoke            = 0x004B11B0; // PlayerSponsorsScreen tile click -> 0x4B2790
-constexpr uintptr_t kRvaSponsorButtonSelectInvoke          = 0x004B1220; // PlayerSponsorsScreen select btn -> 0x4B2790
-
-constexpr uintptr_t kRvaObjectiveReset                     = 0x002D7430; // Objective::Reset (Denuvo VM)
-constexpr uintptr_t kRvaSponsorFindById                    = 0x00301230; // PlayerSponsorSystem::FindSponsor(this, id)
-constexpr uintptr_t kRvaSponsorSetObjectivesActive         = 0x00301E90; // SetSponsorObjectivesActive(this, id, &playerId, active)
-
 // Global App singleton pointer in .srdata (via 0x140086C90), verified live:
-//   appRoot      = *(uintptr_t*)(exeBase + 0x01A57298)
+//   appRoot      = *(uintptr_t*)(exeBase + kRvaGlobalAppRootPtr)
 //   gameServices = *(uintptr_t*)(appRoot + 0x98)         (vt 0x014F5C08)
 //   serviceReg   = **(uintptr_t**)(gameServices + 0x68)  (verified @ 0x1406390F7, 0x140D7CC90)
 //   objSysDirect = *(uintptr_t*)(gameServices + 0x1A8)   (verified @ 0x1406816BE)
-constexpr uintptr_t kRvaGlobalAppRootPtr                   = 0x01A57298;
 constexpr uintptr_t kOffAppRootGameServices                = 0x098;
 constexpr uintptr_t kOffGameServicesRegistryPtr            = 0x068;
 constexpr uintptr_t kOffGameServicesObjectiveSys           = 0x1A8;
 constexpr uintptr_t kOffServiceRegListHead                 = 0x048; // std::unordered_map sentinel node (+0x00 next, +0x18 value)
-
-// Read-only class vtables in .rdata (live-verified for type checks & heap vtable cloning)
-constexpr uintptr_t kRvaHitTotalReqVTable                  = 0x014AF7A8; // 28 slots [0..27], +0x98 CalcBaseline
-constexpr uintptr_t kRvaRepeatComponentVTable              = 0x014B1B40; // 28 slots [0..27], +0xD8 GetTotalProgress
-constexpr uintptr_t kRvaObjectiveSystemPrimaryVTable       = 0x014B3AE0; // ObjectiveSystem primary vtable
-constexpr uintptr_t kRvaObjectiveSystemSaveVTable          = 0x014B3C38; // 15 slots [0..14]
-constexpr uintptr_t kRvaSponsorObjectiveVTable             = 0x014B3ED8; // 13 slots [0..12]
-constexpr uintptr_t kRvaPlayerSponsorPrimaryVTable         = 0x014B4EF0; // PlayerSponsorSystem primary vtable
-constexpr uintptr_t kRvaPlayerSponsorSaveVTable            = 0x014B5048; // 15 slots [0..14]
-
-// Writable .srdata CmuiFunc hook slots on PlayerSponsorsScreen (both jump to 0x4B2790)
-constexpr uintptr_t kRvaSrSponsorBtnSelectVTable           = 0x01A78B70; // capture[0] = PlayerSponsorsScreen*
-constexpr uintptr_t kRvaSrSponsorBtnSelectGuard            = 0x01A78B90;
-constexpr uintptr_t kRvaSrSponsorTileSelectVTable          = 0x01A78C10; // [capture[0] + 0x18] = PlayerSponsorsScreen*
-constexpr uintptr_t kRvaSrSponsorTileSelectGuard           = 0x01A78C30;
 
 // PlayerSponsorsScreen field offsets
 constexpr uintptr_t kOffSponsorScreenActiveId              = 0x328; // uint32_t current active sponsor ID
@@ -990,18 +965,18 @@ bool InstallSponsorProgressFixHooks(uintptr_t exeBase) {
         kRvaSrSponsorTileSelectVTable,
         kRvaSrSponsorTileSelectGuard,
         reinterpret_cast<void*>(&Hook_SponsorTileSelectInvoke),
-        reinterpret_cast<void*>(exeBase + kRvaCopyQword),
-        reinterpret_cast<void*>(exeBase + kRvaCopyQword),
-        reinterpret_cast<void*>(exeBase + kRvaNoop)
+        reinterpret_cast<void*>(exeBase + kRvaCopyQwordFn),
+        reinterpret_cast<void*>(exeBase + kRvaCopyQwordFn),
+        reinterpret_cast<void*>(exeBase + kRvaNoopFn)
     );
 
     InstallSrdataVtableHook(
         kRvaSrSponsorBtnSelectVTable,
         kRvaSrSponsorBtnSelectGuard,
         reinterpret_cast<void*>(&Hook_SponsorButtonSelectInvoke),
-        reinterpret_cast<void*>(exeBase + kRvaCopyQword),
-        reinterpret_cast<void*>(exeBase + kRvaCopyQword),
-        reinterpret_cast<void*>(exeBase + kRvaNoop)
+        reinterpret_cast<void*>(exeBase + kRvaCopyQwordFn),
+        reinterpret_cast<void*>(exeBase + kRvaCopyQwordFn),
+        reinterpret_cast<void*>(exeBase + kRvaNoopFn)
     );
 
     PollAttachSponsorFixSystems();

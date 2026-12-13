@@ -1,6 +1,7 @@
 #include "menus/options_combo_ui.h"
 #include "menus/gameplay_fov_menu.h"
 #include "menus/slider_text_input.h"
+#include "core/game_rvas.h"
 #include "core/logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -16,112 +17,6 @@
 
 namespace glmod {
 namespace {
-
-// Verified offline RVAs in GridLegends.exe (base 0x140000000, size 438845000)
-constexpr uintptr_t kRvaNoopFn                     = 0x0007D8B0;
-constexpr uintptr_t kRvaInputGetWheelUp            = 0x000ACEC0; // int32_t(inputCtx) -> inputMgr->vtable[8]
-constexpr uintptr_t kRvaInputGetWheelDown          = 0x000AD280; // int32_t(inputCtx) -> inputMgr->vtable[9]
-constexpr uintptr_t kRvaCopyQwordFn                = 0x001D9970;
-constexpr uintptr_t kRvaGetRootElement             = 0x00293B90;
-constexpr uintptr_t kRvaComboValueRefreshDisplay   = 0x0035F670;
-constexpr uintptr_t kRvaSetEngineString            = 0x00371F40;
-constexpr uintptr_t kRvaComboIndexSetIndex         = 0x003C0C70; // ComboIndexControl::SetIndex(widget, int32_t idx)
-constexpr uintptr_t kRvaCreateButtonWidget         = 0x0040FA40;
-constexpr uintptr_t kRvaMenuHoverAnim              = 0x00424240; // plays 'play_hover_on' on screen root (native Options hover sound)
-constexpr uintptr_t kRvaVideoGetResolutionByIdx    = 0x004983F0; // read-only: (screen+0x488, outWH[2], videoCfg, idx)
-constexpr uintptr_t kRvaDestroyTemplateBuilder     = 0x008C1850;
-constexpr uintptr_t kRvaAttachChildElement         = 0x008C9800;
-constexpr uintptr_t kRvaFindChildById              = 0x008CE900;
-constexpr uintptr_t kRvaFindElementByPath          = 0x008CE9F0;
-constexpr uintptr_t kRvaGetLocalizedString         = 0x008D0D90;
-constexpr uintptr_t kRvaUiIsEnabled                = 0x008D1260;
-constexpr uintptr_t kRvaUiIsVisible                = 0x008D1280;
-constexpr uintptr_t kRvaUiGetWidth                 = 0x008D2D70;
-constexpr uintptr_t kRvaUiGetHeight                = 0x008D0D00;
-constexpr uintptr_t kRvaBuildTemplate              = 0x008D3610;
-constexpr uintptr_t kRvaUiMarkChildVisualDirty     = 0x008D4450; // propagates +0x301 childVisualDirty up parent chain
-constexpr uintptr_t kRvaFocusNodeSetOnNavigate     = 0x008DECC0;
-constexpr uintptr_t kRvaUiSetHeight                = 0x008DF460;
-constexpr uintptr_t kRvaUiSetEnabled               = 0x008DF5A0;
-constexpr uintptr_t kRvaUiSetMargin                = 0x008DFB60;
-constexpr uintptr_t kRvaUiSetRotationZ             = 0x008E2800; // (UIElement*, float degrees)
-constexpr uintptr_t kRvaUiSetVisible               = 0x008E3090;
-constexpr uintptr_t kRvaUiSetWidth                 = 0x008E33D0;
-constexpr uintptr_t kRvaBaseComboUpdate            = 0x008E4D70;
-constexpr uintptr_t kRvaButtonControlUpdate        = 0x008E5FF0; // ButtonControl::Update (reads +0x1E4 acceptsCursorClick)
-constexpr uintptr_t kRvaInitTemplateBuilder        = 0x008EEFA0;
-constexpr uintptr_t kRvaInitTemplateRef            = 0x008EF1B0;
-constexpr uintptr_t kRvaInputGetCursorNorm         = 0x008F5DC0; // float*(inputCtx, float outXY[4]) -> normalized [0..1]
-constexpr uintptr_t kRvaInputGetActionAxis         = 0x008F63E0; // float(inputCtx, &action, control) -> right-stick scroll axis
-constexpr uintptr_t kRvaInputCheckActionHeld       = 0x008F7860;
-constexpr uintptr_t kRvaInputIsFocused             = 0x008F78C0;
-constexpr uintptr_t kRvaInputIsHovered             = 0x008F7900;
-constexpr uintptr_t kRvaInputIsActionJustPressed   = 0x008F7A20;
-constexpr uintptr_t kRvaGetUiAllocator             = 0x008F8250;
-constexpr uintptr_t kRvaFocusSetFocus              = 0x00901560;
-constexpr uintptr_t kRvaComboIndexControlVTable    = 0x014BF3C0; // ComboIndexControl<uint32_t> primary vtable
-constexpr uintptr_t kRvaRectElementVTable          = 0x015570F8;
-
-// Writable .srdata CmuiFunc vtable & MSVC init guard for AddSmartScreenBoolToggle (0x1404DF800)
-constexpr uintptr_t kRvaSrBoolToggleFactoryVTable  = 0x01A79F48;
-constexpr uintptr_t kRvaSrBoolToggleFactoryGuard   = 0x01A79F68;
-constexpr uintptr_t kRvaOrigBoolToggleInvoke       = 0x004DE8A0;
-constexpr uintptr_t kRvaOrigBoolToggleMove         = 0x004DE7C0;
-constexpr uintptr_t kRvaOrigBoolToggleDestroy      = 0x004DE7D0;
-
-// Writable .srdata CmuiFunc vtables & guards for OptionsAudioScreen (0x140480C20)
-constexpr uintptr_t kRvaSrAudioOnApplyVTable       = 0x01A773B8;
-constexpr uintptr_t kRvaSrAudioOnApplyGuard        = 0x01A773D8;
-constexpr uintptr_t kRvaOrigAudioOnApplyInvoke     = 0x0047A780;
-constexpr uintptr_t kRvaSrAudioOnBackVTable        = 0x01A773E0;
-constexpr uintptr_t kRvaSrAudioOnBackGuard         = 0x01A77400;
-constexpr uintptr_t kRvaOrigAudioOnBackInvoke      = 0x0047A860;
-constexpr uintptr_t kRvaSrAudioOnRestoreVTable     = 0x01A77408;
-constexpr uintptr_t kRvaSrAudioOnRestoreGuard      = 0x01A77428;
-constexpr uintptr_t kRvaOrigAudioOnRestoreInvoke   = 0x0047A870;
-constexpr uintptr_t kRvaSrAudioInfoPanelVTable     = 0x01A77458;
-constexpr uintptr_t kRvaSrAudioInfoPanelGuard      = 0x01A77478;
-constexpr uintptr_t kRvaOrigAudioInfoPanelInvoke   = 0x0047A7B0;
-
-// Writable .srdata CmuiFunc vtables & guards for EditDeviceScreen (Options -> Controls -> Edit Device, 0x14048A770)
-constexpr uintptr_t kRvaSrEditDevOnApplyVTable     = 0x01A776D8;
-constexpr uintptr_t kRvaSrEditDevOnApplyGuard      = 0x01A776F8;
-constexpr uintptr_t kRvaOrigEditDevOnApplyInvoke   = 0x004823D0;
-constexpr uintptr_t kRvaSrEditDevOnBackVTable      = 0x01A77700;
-constexpr uintptr_t kRvaSrEditDevOnBackGuard       = 0x01A77720;
-constexpr uintptr_t kRvaOrigEditDevOnBackInvoke    = 0x00482150;
-constexpr uintptr_t kRvaSrEditDevInfoPanelVTable   = 0x01A77778;
-constexpr uintptr_t kRvaSrEditDevInfoPanelGuard    = 0x01A77798;
-constexpr uintptr_t kRvaOrigEditDevInfoPanelInvoke = 0x004822D0;
-constexpr uintptr_t kRvaSrEditDevFfbBoolVTable     = 0x01A77A20;
-constexpr uintptr_t kRvaSrEditDevFfbBoolGuard      = 0x01A77A40;
-constexpr uintptr_t kRvaOrigEditDevFfbBoolInvoke   = 0x00482440;
-constexpr uintptr_t kRvaOrigEditDevFfbBoolMove     = 0x00482430;
-constexpr uintptr_t kRvaOrigEditDevFfbBoolDestroy  = 0x0047A790;
-
-// Writable .srdata CmuiFunc vtable & MSVC init guard for BaseSliderExtendedControl track callback (0x1408B9C68)
-// Fires once via copy() for every BaseSliderExtendedControl constructed (after previous_arrow/next_arrow attach).
-constexpr uintptr_t kRvaSrSliderTrackCbVTable      = 0x01B03F28;
-constexpr uintptr_t kRvaSrSliderTrackCbGuard       = 0x01B03F48;
-constexpr uintptr_t kRvaOrigSliderTrackCbInvoke    = 0x008ADF50;
-
-// Writable .srdata CmuiFunc vtables & guards for BaseComboExtendedControl arrow onClick callbacks (0x1408B80D6..0x1408B8190)
-// Hooked to avoid playing 'play_value_changed' on the initial tap (when arrow 'pressed' already played audio 1 frame earlier).
-constexpr uintptr_t kRvaSrComboPrevClickVTable     = 0x01B044F0;
-constexpr uintptr_t kRvaSrComboPrevClickGuard      = 0x01B04510;
-constexpr uintptr_t kRvaOrigComboPrevClickInvoke   = 0x008ADFF0; // -> 0x8C2C90
-constexpr uintptr_t kRvaSrComboNextClickVTable     = 0x01B04518;
-constexpr uintptr_t kRvaSrComboNextClickGuard      = 0x01B04538;
-constexpr uintptr_t kRvaOrigComboNextClickInvoke   = 0x008AE350; // -> 0x8C2E00
-
-// Verified HashedString UI input action RVAs in .rdata (16 bytes: { uint64_t hash; const char* name; })
-constexpr uintptr_t kRvaActionSelect               = 0x0149AF30; // { 0x11c2662d, "select" }
-constexpr uintptr_t kRvaActionBack                 = 0x0147B0B0; // { 0x5bb421a2, "back" }
-constexpr uintptr_t kRvaActionCursorClick          = 0x01553C70; // { 0xefbd5b88, "cursor_click" }
-constexpr uintptr_t kRvaActionNavLeft              = 0x01553C90; // { 0xc0355f82, "navigate_left" }
-constexpr uintptr_t kRvaActionNavRight             = 0x01553CA0; // { 0xf0c586ef, "navigate_right" }
-constexpr uintptr_t kRvaActionScrollUp             = 0x01553CF8; // { 0x9878770c, "scroll_up" }
-constexpr uintptr_t kRvaActionScrollDown           = 0x01553D08; // { 0xdbee6a99, "scroll_down" }
 
 // UIElement / Control offsets (verified offline)
 constexpr uintptr_t kOffElemParent                 = 0x028; // UIElement* parent

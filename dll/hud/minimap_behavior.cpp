@@ -1,5 +1,6 @@
 #include "hud/minimap_behavior.h"
 #include "hud/minimap_circle.h"
+#include "core/game_rvas.h"
 #include "core/logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -16,41 +17,9 @@
 namespace glmod {
 namespace {
 
-// Verified RVAs in GridLegends.exe (base 0x140000000)
-constexpr uintptr_t kRvaHudMinimapCtrlVTable  = 0x014C6F60; // 25 slots, slot 14 = Update
+// HudMinimapControl vtable layout
 constexpr size_t    kHudMinimapVTableSlots    = 25;
 constexpr size_t    kSlotHudMinimapUpdate     = 14;
-
-constexpr uintptr_t kRvaMinimapUpdateOrig     = 0x003A2CD0;
-constexpr uintptr_t kRvaMinimapUpdateDrivers  = 0x003A2D10;
-constexpr uintptr_t kRvaMinimapProjectIcon    = 0x003A3120;
-constexpr uintptr_t kRvaMinimapUpdateIconTex  = 0x003A33F0;
-constexpr uintptr_t kRvaMinimapUpdateTrack    = 0x003A3870;
-
-constexpr uintptr_t kRvaQueryFloat            = 0x0018FA30;
-constexpr uintptr_t kRvaQueryBool             = 0x00191440;
-constexpr uintptr_t kRvaGetEntrantList        = 0x005642C0;
-constexpr uintptr_t kRvaGetEntrantHandle      = 0x00564410;
-constexpr uintptr_t kRvaGetEntrantCount       = 0x005645B0;
-constexpr uintptr_t kRvaInitDataView          = 0x00993360;
-constexpr uintptr_t kRvaInitEmptyView         = 0x00993380;
-constexpr uintptr_t kRvaQueryEntrantData      = 0x00352720;
-
-constexpr uintptr_t kRvaUiSetMargin           = 0x008DFB60;
-constexpr uintptr_t kRvaUiSetOpacity          = 0x008DFE30;
-constexpr uintptr_t kRvaUiSetRotationZ        = 0x008E2800;
-constexpr uintptr_t kRvaUiSetVisible          = 0x008E3090;
-constexpr uintptr_t kRvaUiMarkRenderDirty     = 0x008E0CF0;
-constexpr uintptr_t kRvaShaderSetFloat        = 0x008DEED0;
-constexpr uintptr_t kRvaShaderSetFloat2       = 0x008DEEC0;
-
-constexpr uintptr_t kRvaKeyEntrants           = 0x01A18950;
-constexpr uintptr_t kRvaKeyEntrantPose        = 0x01A13378;
-constexpr uintptr_t kRvaKeyMinX               = 0x01A130F8;
-constexpr uintptr_t kRvaKeyMaxX               = 0x01A13178;
-constexpr uintptr_t kRvaKeyMinZ               = 0x01A13138;
-constexpr uintptr_t kRvaKeyMaxZ               = 0x01A131B8;
-constexpr uintptr_t kRvaKeySupersample        = 0x01A13718;
 
 // Verified HudMinimapControl field offsets
 constexpr uintptr_t kOffIsVisible             = 0x128;

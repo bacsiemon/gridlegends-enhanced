@@ -1,7 +1,7 @@
 # GRID Legends Runtime Modding Playbook (x64 / D3D12 / Denuvo)
 
 ## Fast Workflow
-1. **Check existing maps first**: Read `docs/MEMORY_MAP.md` and `docs/RESEARCH_NOTES.md`.
+1. **Check existing maps first**: Read `docs/MEMORY_MAP.md`, `docs/RESEARCH_NOTES.md`, and `dll/core/game_rvas.h` (the single source of truth for all `GridLegends.exe` RVAs).
 2. **Use the cached offline disassembler (`.cache/gridlegends_cache.sqlite`)**:
    - Snapshot unpacked `.udata`/`.rdata`/`.srdata` once while `GridLegends.exe` is running (read-only `ReadProcessMemory`, ~0.4s):
      ```powershell
@@ -34,6 +34,7 @@
    ```
 
 ## Runtime Architecture Notes
+- **Centralized RVA Registry (`dll/core/game_rvas.h`):** Single source of truth for all `GridLegends.exe` RVAs (`inline constexpr uintptr_t kRva*`) plus baseline PE metadata (`kExpectedExeSize`, `kExpectedImageBase`). Reuse existing entries and add new RVAs here rather than declaring per-file `kRva*` constants or raw RVA literals in `.cpp` tables; keep struct offsets (`kOff*`) and vtable slot indices local to each `.cpp`.
 - **Native UI Injection (`dll/menus/gameplay_fov_menu.cpp`):** Hooks writable `.srdata` `CmuiFunc` vtables (`InfoPanelFn`, `OnBack`, `OnApply`, `OnRestoreDefaults`) and sets their MSVC static init guards to `0x80000001`. Replaces the vanilla Driver Head FOV row in Tab 0 (`Options → Gameplay`) with a native **`Field of View`** sub-menu button and appends `< Back (Gameplay)` + 7 native per-camera sliders (`30–120`, step `5`).
 - **Live Camera FOV (`dll/camera/fov_controller.cpp`):** Resolves `[[[exe + 0x24051B0] + 0xE0] + 0x1E0] + 0x20` (`CarCameraBehaviour`) and updates its integer degree fields (`+0x24` min, `+0x28` max, `+0x2C` mid) for player driving cameras (`car_0!general$Cam*`, excluding `CamRep*`/`FETrans*`).
 - **Live-Readable Logs (`dll/core/logger.cpp`):** Opens `gridlegends_enhanced.log` via `_wfsopen(..., L"wt", _SH_DENYNO)` so logs can be read while `GridLegends.exe` is running.

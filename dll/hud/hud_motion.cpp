@@ -1,6 +1,7 @@
 #include "hud/hud_motion.h"
 #include "hud/hud_layout.h"
 #include "config/settings.h"
+#include "core/game_rvas.h"
 #include "core/logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -16,18 +17,6 @@
 
 namespace glmod {
 namespace {
-
-// Verified RVAs in GridLegends.exe (base 0x140000000, size 438845000)
-constexpr uintptr_t kRvaGameplayGlobal     = 0x024051B0;
-constexpr uintptr_t kRvaNeCameraVTable     = 0x0182EF58;
-constexpr uintptr_t kRvaGetRootElement     = 0x00293B90;
-constexpr uintptr_t kRvaFindChildById      = 0x008CE900;
-constexpr uintptr_t kRvaMarkTransformDirty = 0x008D4530;
-constexpr uintptr_t kRvaElemLock           = 0x00906640; // EnterCriticalSection([elem + 0x2A0])
-constexpr uintptr_t kRvaElemUnlock         = 0x00906950; // LeaveCriticalSection([elem + 0x2A0])
-
-constexpr uintptr_t kRvaHudFactoryMove     = 0x0026B270;
-constexpr uintptr_t kRvaHudFactoryDestroy  = 0x0026B4D0;
 
 // NeCamera offsets (verified in NeCamera::UpdateFrame 0xCD7F25 & 0xCB313E/0xCB31D6)
 constexpr uintptr_t kOffActiveCamera       = 0x0E0;
@@ -80,17 +69,17 @@ struct HudFactorySpec {
 };
 
 constexpr std::array<HudFactorySpec, 11> kHudFactories = {{
-    {"game_hud_screen_dlc3",             0x01A63DA0, 0x01A63DC0, 0x0026B370},
-    {"game_hud_screen_race",             0x01A63DC8, 0x01A63DE8, 0x0026B5B0},
-    {"game_hud_screen_time_attack",      0x01A63DF0, 0x01A63E10, 0x0026B930},
-    {"game_hud_screen_time_trial",       0x01A63E18, 0x01A63E38, 0x0026B500},
-    {"game_hud_screen_drift",            0x01A63E40, 0x01A63E60, 0x0026B870},
-    {"game_hud_screen_race_alt",         0x01A63E68, 0x01A63E88, 0x0026B7C0},
-    {"game_hud_screen_cross_discipline", 0x01A63E90, 0x01A63EB0, 0x0026B710},
-    {"game_hud_screen_elimination",      0x01A63EB8, 0x01A63ED8, 0x0026B660},
-    {"game_hud_screen_demolition_derby", 0x01A63EE0, 0x01A63F00, 0x0026B2C0},
-    {"game_hud_screen_endurance_new",    0x01A63F08, 0x01A63F28, 0x0026B420},
-    {"game_hud_screen_test_drive",       0x01A8F9E0, 0x01A8FA00, 0x00677AE0},
+    {"game_hud_screen_dlc3",             kRvaSrHudDlc3VTable,        kRvaSrHudDlc3Guard,        kRvaOrigHudDlc3Invoke},
+    {"game_hud_screen_race",             kRvaSrHudRaceVTable,        kRvaSrHudRaceGuard,        kRvaOrigHudRaceInvoke},
+    {"game_hud_screen_time_attack",      kRvaSrHudTimeAttackVTable,  kRvaSrHudTimeAttackGuard,  kRvaOrigHudTimeAttackInvoke},
+    {"game_hud_screen_time_trial",       kRvaSrHudTimeTrialVTable,   kRvaSrHudTimeTrialGuard,   kRvaOrigHudTimeTrialInvoke},
+    {"game_hud_screen_drift",            kRvaSrHudDriftVTable,       kRvaSrHudDriftGuard,       kRvaOrigHudDriftInvoke},
+    {"game_hud_screen_race_alt",         kRvaSrHudRaceAltVTable,     kRvaSrHudRaceAltGuard,     kRvaOrigHudRaceAltInvoke},
+    {"game_hud_screen_cross_discipline", kRvaSrHudCrossDiscVTable,   kRvaSrHudCrossDiscGuard,   kRvaOrigHudCrossDiscInvoke},
+    {"game_hud_screen_elimination",      kRvaSrHudEliminationVTable, kRvaSrHudEliminationGuard, kRvaOrigHudEliminationInvoke},
+    {"game_hud_screen_demolition_derby", kRvaSrHudDemolitionVTable,  kRvaSrHudDemolitionGuard,  kRvaOrigHudDemolitionInvoke},
+    {"game_hud_screen_endurance_new",    kRvaSrHudEnduranceVTable,   kRvaSrHudEnduranceGuard,   kRvaOrigHudEnduranceInvoke},
+    {"game_hud_screen_test_drive",       kRvaSrHudTestDriveVTable,   kRvaSrHudTestDriveGuard,   kRvaOrigHudTestDriveInvoke},
 }};
 
 using FnHudFactoryInvoke   = void**(*)(void** outScreenPtr, void* capture);
@@ -353,8 +342,8 @@ bool SafeWriteContainerTransform(uintptr_t exeBase,
                                  float pivotX, float pivotY,
                                  float rotZ) {
     if (!elem || exeBase == 0) return false;
-    auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLock);
-    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlock);
+    auto fnLock   = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemLockCS);
+    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(exeBase + kRvaElemUnlockCS);
     bool locked = false;
     void* mutexField = nullptr;
     __try {
@@ -935,8 +924,8 @@ void** Hook_HudFactoryInvoke(void** outScreenPtr, void* capture) {
 
 template <size_t... Is>
 void InstallAllHudFactoryHooksImpl(uintptr_t exeBase, std::index_sequence<Is...>) {
-    void* origMove    = reinterpret_cast<void*>(exeBase + kRvaHudFactoryMove);
-    void* origDestroy = reinterpret_cast<void*>(exeBase + kRvaHudFactoryDestroy);
+    void* origMove    = reinterpret_cast<void*>(exeBase + kRvaCmuiFactoryMoveDefault);
+    void* origDestroy = reinterpret_cast<void*>(exeBase + kRvaCmuiFactoryDestroyDefault);
 
     auto installOne = [&](size_t idx, void* invokeHook) {
         const auto& spec = kHudFactories[idx];

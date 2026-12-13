@@ -1,4 +1,5 @@
 #include "hud/hud_element_align.h"
+#include "core/game_rvas.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -9,14 +10,6 @@
 
 namespace glmod {
 namespace {
-
-constexpr uintptr_t kRvaFindChildById           = 0x008CE900;
-constexpr uintptr_t kRvaSetVisible              = 0x008E3090;
-constexpr uintptr_t kRvaElemLock                = 0x00906640;
-constexpr uintptr_t kRvaElemUnlock              = 0x00906950;
-constexpr uintptr_t kRvaVtableTextElement1      = 0x01557030;
-constexpr uintptr_t kRvaVtableTextElement2      = 0x01554390;
-constexpr uintptr_t kRvaVtableHorizStackLayout  = 0x01557628;
 
 constexpr uintptr_t kOffElemParent              = 0x028;
 constexpr uintptr_t kOffElemChildrenBegin       = 0x038;
@@ -283,8 +276,8 @@ void WriteNodeFields(uintptr_t exeBase, HudAlignNodeSnap& snap,
     bool touchedVisual = false;
     bool ok = false;
     __try {
-        auto fnLock   = reinterpret_cast<FnElemLock>(exeBase + kRvaElemLock);
-        auto fnUnlock = reinterpret_cast<FnElemLock>(exeBase + kRvaElemUnlock);
+        auto fnLock   = reinterpret_cast<FnElemLock>(exeBase + kRvaElemLockCS);
+        auto fnUnlock = reinterpret_cast<FnElemLock>(exeBase + kRvaElemUnlockCS);
         uintptr_t b = reinterpret_cast<uintptr_t>(snap.elem);
         void* lockObj = reinterpret_cast<void*>(b + kOffElemLock);
         fnLock(lockObj);
@@ -340,8 +333,8 @@ void WriteNodePivotX(uintptr_t exeBase, HudAlignNodeSnap& snap, float pivotX) {
     if (!exeBase || !snap.valid || !snap.elem) return;
     bool ok = false;
     __try {
-        auto fnLock   = reinterpret_cast<FnElemLock>(exeBase + kRvaElemLock);
-        auto fnUnlock = reinterpret_cast<FnElemLock>(exeBase + kRvaElemUnlock);
+        auto fnLock   = reinterpret_cast<FnElemLock>(exeBase + kRvaElemLockCS);
+        auto fnUnlock = reinterpret_cast<FnElemLock>(exeBase + kRvaElemUnlockCS);
         uintptr_t b = reinterpret_cast<uintptr_t>(snap.elem);
         void* lockObj = reinterpret_cast<void*>(b + kOffElemLock);
         fnLock(lockObj);
@@ -363,8 +356,8 @@ void WriteNodePivotXY(uintptr_t exeBase, HudAlignNodeSnap& snap, float pivotX, f
     if (!exeBase || !snap.valid || !snap.elem) return;
     bool ok = false;
     __try {
-        auto fnLock   = reinterpret_cast<FnElemLock>(exeBase + kRvaElemLock);
-        auto fnUnlock = reinterpret_cast<FnElemLock>(exeBase + kRvaElemUnlock);
+        auto fnLock   = reinterpret_cast<FnElemLock>(exeBase + kRvaElemLockCS);
+        auto fnUnlock = reinterpret_cast<FnElemLock>(exeBase + kRvaElemUnlockCS);
         uintptr_t b = reinterpret_cast<uintptr_t>(snap.elem);
         void* lockObj = reinterpret_cast<void*>(b + kOffElemLock);
         fnLock(lockObj);
@@ -388,8 +381,8 @@ void WriteNodeMarginTop(uintptr_t exeBase, HudAlignNodeSnap& snap, float mTop) {
     if (!exeBase || !snap.valid || !snap.elem) return;
     bool ok = false;
     __try {
-        auto fnLock   = reinterpret_cast<FnElemLock>(exeBase + kRvaElemLock);
-        auto fnUnlock = reinterpret_cast<FnElemLock>(exeBase + kRvaElemUnlock);
+        auto fnLock   = reinterpret_cast<FnElemLock>(exeBase + kRvaElemLockCS);
+        auto fnUnlock = reinterpret_cast<FnElemLock>(exeBase + kRvaElemUnlockCS);
         uintptr_t b = reinterpret_cast<uintptr_t>(snap.elem);
         void* lockObj = reinterpret_cast<void*>(b + kOffElemLock);
         fnLock(lockObj);
@@ -413,8 +406,8 @@ void WriteNodeMarginBottom(uintptr_t exeBase, HudAlignNodeSnap& snap, float mBot
     if (!exeBase || !snap.valid || !snap.elem) return;
     bool ok = false;
     __try {
-        auto fnLock   = reinterpret_cast<FnElemLock>(exeBase + kRvaElemLock);
-        auto fnUnlock = reinterpret_cast<FnElemLock>(exeBase + kRvaElemUnlock);
+        auto fnLock   = reinterpret_cast<FnElemLock>(exeBase + kRvaElemLockCS);
+        auto fnUnlock = reinterpret_cast<FnElemLock>(exeBase + kRvaElemUnlockCS);
         uintptr_t b = reinterpret_cast<uintptr_t>(snap.elem);
         void* lockObj = reinterpret_cast<void*>(b + kOffElemLock);
         fnLock(lockObj);
@@ -469,8 +462,8 @@ bool ApplyChildPermutation(uintptr_t exeBase, HudChildOrderSnap& snap, const voi
     bool ok = false;
     void* parentOfParent = nullptr;
     __try {
-        auto fnLock   = reinterpret_cast<FnElemLock>(exeBase + kRvaElemLock);
-        auto fnUnlock = reinterpret_cast<FnElemLock>(exeBase + kRvaElemUnlock);
+        auto fnLock   = reinterpret_cast<FnElemLock>(exeBase + kRvaElemLockCS);
+        auto fnUnlock = reinterpret_cast<FnElemLock>(exeBase + kRvaElemUnlockCS);
         uintptr_t b = reinterpret_cast<uintptr_t>(snap.parent);
         void* lockObj = reinterpret_cast<void*>(b + kOffElemLock);
         fnLock(lockObj);
@@ -1747,7 +1740,7 @@ void SetHudElementVisibleSafe(uintptr_t exeBase, void* elem, bool visible) {
     if (!exeBase || !elem) return;
     void* parent = SafeReadParent(elem);
     __try {
-        auto fn = reinterpret_cast<FnSetVisible>(exeBase + kRvaSetVisible);
+        auto fn = reinterpret_cast<FnSetVisible>(exeBase + kRvaUiSetVisible);
         fn(elem, visible);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }

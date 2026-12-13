@@ -1,6 +1,7 @@
 #include "hud/hud_layout_preview.h"
 #include "hud/hud_element_align.h"
 #include "hud/minimap_circle.h"
+#include "core/game_rvas.h"
 #include "core/logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -13,27 +14,6 @@
 
 namespace glmod {
 namespace {
-
-// Verified RVAs in GridLegends.exe (base 0x140000000)
-constexpr uintptr_t kRvaGetRootElement         = 0x00293B90;
-constexpr uintptr_t kRvaSetEngineString        = 0x00371F40;
-constexpr uintptr_t kRvaDestroyTemplateBuilder = 0x008C1850;
-constexpr uintptr_t kRvaAttachChildElement     = 0x008C9800;
-constexpr uintptr_t kRvaFindChildById          = 0x008CE900;
-constexpr uintptr_t kRvaBuildTemplate          = 0x008D3610;
-constexpr uintptr_t kRvaMarkTransformDirty     = 0x008D4530;
-constexpr uintptr_t kRvaUiSetHeight            = 0x008DF460;
-constexpr uintptr_t kRvaUiSetMargin            = 0x008DFB60;
-constexpr uintptr_t kRvaUiSetOpacity           = 0x008DFE30;
-constexpr uintptr_t kRvaUiSetRotationZ         = 0x008E2800;
-constexpr uintptr_t kRvaUiSetVisible           = 0x008E3090;
-constexpr uintptr_t kRvaUiSetWidth             = 0x008E33D0;
-constexpr uintptr_t kRvaInitTemplateBuilder    = 0x008EEFA0;
-constexpr uintptr_t kRvaInitTemplateRef        = 0x008EF1B0;
-constexpr uintptr_t kRvaGetUiAllocator         = 0x008F8250;
-constexpr uintptr_t kRvaElemLock               = 0x00906640;
-constexpr uintptr_t kRvaElemUnlock             = 0x00906950;
-constexpr uintptr_t kRvaRectElementVTable      = 0x015570F8;
 
 constexpr uintptr_t kOffElemParent             = 0x028;
 constexpr uintptr_t kOffElemChildrenBegin      = 0x038;
@@ -393,8 +373,8 @@ void SafePropagatePreviewDirtyUpTree(void* startParent, bool layout, bool transf
 bool SafeWriteElemAlignMargins(void* elem, uint8_t hAlign, uint8_t vAlign,
                                float mTop, float mBot, float mLeft, float mRight) {
     if (!elem || g_exeBase == 0) return false;
-    auto fnLock   = reinterpret_cast<FnElemMutexOp>(g_exeBase + kRvaElemLock);
-    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(g_exeBase + kRvaElemUnlock);
+    auto fnLock   = reinterpret_cast<FnElemMutexOp>(g_exeBase + kRvaElemLockCS);
+    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(g_exeBase + kRvaElemUnlockCS);
     bool locked = false;
     void* mutexField = nullptr;
     void* parent = nullptr;
@@ -433,8 +413,8 @@ bool SafeWriteElemFullLayout(void* elem, void* parent,
                              float mTop, float mBot, float mLeft, float mRight,
                              float scaleX, float scaleY, float pivotX, float pivotY) {
     if (!elem || g_exeBase == 0) return false;
-    auto fnLock   = reinterpret_cast<FnElemMutexOp>(g_exeBase + kRvaElemLock);
-    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(g_exeBase + kRvaElemUnlock);
+    auto fnLock   = reinterpret_cast<FnElemMutexOp>(g_exeBase + kRvaElemLockCS);
+    auto fnUnlock = reinterpret_cast<FnElemMutexOp>(g_exeBase + kRvaElemUnlockCS);
     bool locked = false;
     void* mutexField = nullptr;
     __try {

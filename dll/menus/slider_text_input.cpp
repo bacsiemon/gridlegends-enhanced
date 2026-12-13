@@ -1,5 +1,6 @@
 #include "menus/slider_text_input.h"
 #include "menus/options_combo_ui.h"
+#include "core/game_rvas.h"
 #include "core/logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -19,43 +20,6 @@
 
 namespace glmod {
 namespace {
-
-// Verified offline RVAs in GridLegends.exe (base 0x140000000, size 438845000)
-constexpr uintptr_t kRvaGetRootElement            = 0x00293B90;
-constexpr uintptr_t kRvaSetEngineString           = 0x00371F40;
-constexpr uintptr_t kRvaSetSliderValue            = 0x003F6980; // void(void* slider, float val)
-constexpr uintptr_t kRvaDestroyTemplateBuilder    = 0x008C1850;
-constexpr uintptr_t kRvaAttachChildElement        = 0x008C9800;
-constexpr uintptr_t kRvaFindChildById             = 0x008CE900;
-constexpr uintptr_t kRvaUiIsEnabled               = 0x008D1260; // [elem + 0x26A]
-constexpr uintptr_t kRvaUiIsVisible               = 0x008D1280; // [elem + 0x268]
-constexpr uintptr_t kRvaBuildTemplate             = 0x008D3610;
-constexpr uintptr_t kRvaUiMarkChildVisualDirty    = 0x008D4450;
-constexpr uintptr_t kRvaUiSetHeight               = 0x008DF460;
-constexpr uintptr_t kRvaUiSetEnabled              = 0x008DF5A0;
-constexpr uintptr_t kRvaUiSetMargin               = 0x008DFB60;
-constexpr uintptr_t kRvaUiSetVisible              = 0x008E3090;
-constexpr uintptr_t kRvaUiSetWidth                = 0x008E33D0;
-constexpr uintptr_t kRvaSliderSyncTrackAndDisplay = 0x008E8BA0; // void(void* slider)
-constexpr uintptr_t kRvaInitTemplateBuilder       = 0x008EEFA0;
-constexpr uintptr_t kRvaInitTemplateRef           = 0x008EF1B0;
-constexpr uintptr_t kRvaInputGetCursorNorm        = 0x008F5DC0;
-constexpr uintptr_t kRvaUiScreenNormToLocal       = 0x008DCB50; // float*(void* elem, float* outLocalNorm4, const float* cursorNorm4)
-constexpr uintptr_t kRvaInputIsFocused            = 0x008F78C0;
-constexpr uintptr_t kRvaGetUiAllocator            = 0x008F8250;
-constexpr uintptr_t kRvaFocusSetFocus             = 0x00901560;
-constexpr uintptr_t kRvaElemLockCS                = 0x00906640; // void(void* cs) on elem + 0x2A0
-constexpr uintptr_t kRvaElemUnlockCS              = 0x00906950; // void(void* cs) on elem + 0x2A0
-
-constexpr uintptr_t kRvaFloatSliderVTable         = 0x014D2038; // SliderExtendedControl<float>, 22 primary slots
-constexpr uintptr_t kRvaUintSliderVTable          = 0x014E2A58; // SliderExtendedControl<uint32_t>, 22 primary slots
-constexpr uintptr_t kRvaSliderTrackVTable         = 0x01555600; // SliderTrackBar, 21 primary slots
-constexpr uintptr_t kRvaRectElementVTable         = 0x015570F8;
-constexpr uintptr_t kRvaEmptyFloatFormatterVTable = 0x01A18140;
-constexpr uintptr_t kRvaEmptyUintFormatterVTable  = 0x01A1B3C8;
-constexpr uintptr_t kRvaEmptyUintOnChangeVTable   = 0x01A105E0;
-
-constexpr uintptr_t kRvaActionCursorClick         = 0x01553C70; // HashedString { 0xefbd5b88, "cursor_click" }
 
 // UIElement / Control / Slider offsets (verified offline)
 constexpr uintptr_t kOffElemParent                = 0x028;

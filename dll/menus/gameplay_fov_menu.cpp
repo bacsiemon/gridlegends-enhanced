@@ -6,6 +6,7 @@
 #include "hud/hud_layout.h"
 #include "hud/hud_layout_preview.h"
 #include "hud/hud_motion.h"
+#include "core/game_rvas.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -20,44 +21,6 @@
 
 namespace glmod {
 namespace {
-
-// Verified RVAs in GridLegends.exe (base 0x140000000, size 438845000)
-constexpr uintptr_t kRvaNoopFn                 = 0x0007D8B0;
-constexpr uintptr_t kRvaCopyQwordFn            = 0x001D9970;
-constexpr uintptr_t kRvaSetHoverCallback       = 0x002949A0;
-constexpr uintptr_t kRvaGetRootElement         = 0x00293B90;
-constexpr uintptr_t kRvaSetWidgetText          = 0x0035C450;
-constexpr uintptr_t kRvaSetToggleValue         = 0x00361AA0;
-constexpr uintptr_t kRvaSetEngineString        = 0x00371F40;
-constexpr uintptr_t kRvaConstructSlider        = 0x003F4BC0;
-constexpr uintptr_t kRvaSetSliderValue         = 0x003F6980;
-constexpr uintptr_t kRvaSetSliderCallback      = 0x003F69F0;
-constexpr uintptr_t kRvaCreateButtonWidget     = 0x0040FA40;
-constexpr uintptr_t kRvaMenuHoverAnim          = 0x00424240; // plays 'play_hover_on' on screen root (focusState == 0)
-constexpr uintptr_t kRvaCreateComboValueU8     = 0x0043F2F0; // CreateComboValueControl<uint8_t>(panel, elemPath, &vec)
-constexpr uintptr_t kRvaOrigOnBack             = 0x004614D0;
-constexpr uintptr_t kRvaOrigOnApply            = 0x00461650;
-constexpr uintptr_t kRvaOrigInfoPanelInvoke    = 0x00461710;
-constexpr uintptr_t kRvaOrigFovFormatterInvoke = 0x00461770;
-constexpr uintptr_t kRvaOrigOnRestoreDefaults  = 0x004617C0;
-constexpr uintptr_t kRvaHasVanillaChanges      = 0x00472180; // OptionsGameplayScreen::HasUnsavedChanges(screen)
-constexpr uintptr_t kRvaOrigSmartWrapDestroy   = 0x004DE7E0;
-constexpr uintptr_t kRvaOrigSmartUpWrapInvoke  = 0x004DE820;
-constexpr uintptr_t kRvaOrigSmartDownWrapInvoke = 0x004DE830;
-constexpr uintptr_t kRvaOrigSmartWrapCopy      = 0x004DE840;
-constexpr uintptr_t kRvaAddSmartScreenWidget   = 0x004DF6B0;
-constexpr uintptr_t kRvaAddSmartScreenBoolToggle = 0x004DF800;
-constexpr uintptr_t kRvaAttachWidget           = 0x008C9A90;
-constexpr uintptr_t kRvaFindElementByPath      = 0x008CE9F0;
-constexpr uintptr_t kRvaFocusWidget            = 0x008CF110; // FocusManager::SetFocus(focusTarget)
-constexpr uintptr_t kRvaGetLocalizedString     = 0x008D0D90;
-constexpr uintptr_t kRvaFocusNodeSetOnNavigate = 0x008DECC0; // FocusNode::SetOnNavigate(focusNode, CmuiFunc*)
-constexpr uintptr_t kRvaSetPromptVisible       = 0x008DEDF0; // Control::SetVisibleAndEnabled(promptCtrl, uint8_t)
-constexpr uintptr_t kRvaUiSetEnabled           = 0x008DF5A0;
-constexpr uintptr_t kRvaSetChangedOptionVis    = 0x008E0400; // Control::SetChangedOptionVisible(control, uint8_t)
-constexpr uintptr_t kRvaScrollbarSetValue      = 0x008E0B50; // Scrollbar::SetValue(sb, float norm, uint8_t notify)
-constexpr uintptr_t kRvaUiSetVisible           = 0x008E3090;
-constexpr uintptr_t kRvaGetUiAllocator         = 0x008F8250;
 
 // OptionsGameplayScreen member offsets
 constexpr uintptr_t kOffScreenTabMgr           = 0x268;      // +0x2D0 inside = activeTabIdx
@@ -77,21 +40,6 @@ constexpr uintptr_t kOffComboLabelObj          = 0x238;
 constexpr uintptr_t kOffSliderLabelObj         = 0x280;
 constexpr size_t    kVtableSlotGetFocusNode    = 3;          // +0x18
 constexpr size_t    kVtableSlotSetHoverCb      = 18;         // +0x90
-
-// Writable .srdata CmuiFunc vtable & MSVC thread-safe static init guard RVAs
-constexpr uintptr_t kRvaSrOnApplyVTable        = 0x01A76358;
-constexpr uintptr_t kRvaSrOnApplyGuard         = 0x01A76378;
-constexpr uintptr_t kRvaSrOnBackVTable         = 0x01A76380;
-constexpr uintptr_t kRvaSrOnBackGuard          = 0x01A763A0;
-constexpr uintptr_t kRvaSrOnRestoreVTable      = 0x01A763A8;
-constexpr uintptr_t kRvaSrOnRestoreGuard       = 0x01A763C8;
-constexpr uintptr_t kRvaSrInfoPanelVTable      = 0x01A763D0;
-constexpr uintptr_t kRvaSrInfoPanelGuard       = 0x01A763F0;
-constexpr uintptr_t kRvaSrVanillaFovVTable     = 0x01A76470;
-constexpr uintptr_t kRvaSrSmartUpWrapVTable    = 0x01A79EF8;
-constexpr uintptr_t kRvaSrSmartUpWrapGuard     = 0x01A79F18;
-constexpr uintptr_t kRvaSrSmartDownWrapVTable  = 0x01A79F20;
-constexpr uintptr_t kRvaSrSmartDownWrapGuard   = 0x01A79F40;
 
 constexpr uint32_t kWidgetTypeButton = 1;
 constexpr uint32_t kWidgetTypeCombo  = 2;

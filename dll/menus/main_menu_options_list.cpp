@@ -1,5 +1,6 @@
 #include "menus/main_menu_options_list.h"
 #include "config/settings.h"
+#include "core/game_rvas.h"
 #include "core/logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -13,41 +14,12 @@
 namespace glmod {
 namespace {
 
-// Verified offline RVAs in GridLegends.exe (base 0x140000000, size 438845000)
-constexpr uintptr_t kRvaNoopFn                 = 0x0007D8B0;
-constexpr uintptr_t kRvaCopyQwordFn            = 0x001D9970;
-constexpr uintptr_t kRvaGetRootElement         = 0x00293B90;
-constexpr uintptr_t kRvaSetEngineString        = 0x00371F40;
-constexpr uintptr_t kRvaCreateButtonWidget     = 0x0040FA40;
-constexpr uintptr_t kRvaDestroyTemplateBuilder = 0x008C1850;
-constexpr uintptr_t kRvaAttachChildElement     = 0x008C9800;
-constexpr uintptr_t kRvaFindChildById          = 0x008CE900;
-constexpr uintptr_t kRvaFindElementByPath      = 0x008CE9F0;
-constexpr uintptr_t kRvaGetLocalizedString     = 0x008D0D90;
-constexpr uintptr_t kRvaBuildTemplate          = 0x008D3610;
-constexpr uintptr_t kRvaUiSetHeight            = 0x008DF460;
-constexpr uintptr_t kRvaUiSetEnabled           = 0x008DF5A0;
-constexpr uintptr_t kRvaUiSetMargin            = 0x008DFB60;
-constexpr uintptr_t kRvaUiSetVisible           = 0x008E3090;
-constexpr uintptr_t kRvaUiSetWidth             = 0x008E33D0;
-constexpr uintptr_t kRvaInitTemplateBuilder    = 0x008EEFA0;
-constexpr uintptr_t kRvaInitTemplateRef        = 0x008EF1B0;
-constexpr uintptr_t kRvaGetUiAllocator         = 0x008F8250;
-
 // FrontendTabOptionsScreen (0x140476DA0, frontend_tab_options.uitemplate)
-// Writable .srdata CmuiFunc vtable & MSVC init guard for SetupBackPrompt (0x140477000),
-// which runs right after all 8 vanilla grid panels are created and immediately before
-// FrontendTabOptionsScreen::Init (0x14047791E) sets initial focus from [screen + 0x590].
-constexpr uintptr_t kRvaSrBackPromptVTable     = 0x01A77130;
-constexpr uintptr_t kRvaSrBackPromptGuard      = 0x01A77150;
-constexpr uintptr_t kRvaOrigBackPromptInvoke   = 0x00476D90; // -> 0x476F00
-
+// Hooks SetupBackPrompt (0x140477000) via .srdata CmuiFunc, which runs right after all 8 vanilla grid
+// panels are created and immediately before FrontendTabOptionsScreen::Init sets focus from [screen + 0x590].
 constexpr uintptr_t kOffInitialFocusButton     = 0x0590;     // ButtonControl* focused on open
 
-// AudioSystem (0x141A15550 -> vtable 0x14905C8; +0x5E0 = UI Wwise SoundEmitter, vtable[3] = PostEvent)
-constexpr uintptr_t kRvaAudioSystemVTable      = 0x014905C8;
-constexpr uintptr_t kRvaAudioSystemPtr         = 0x01A15550;
-constexpr uintptr_t kRvaDefaultAudioObjId      = 0x01B049F4;
+// AudioSystem (+0x5E0 = UI Wwise SoundEmitter, vtable[3] = PostEvent)
 constexpr uintptr_t kOffAudioSoundEmitter      = 0x05E0;
 constexpr size_t    kVtableSlotBtnSetHoverCb   = 18;         // +0x90 ButtonControl::SetHoverCallback
 
@@ -74,14 +46,14 @@ constexpr int kOptionCount = 8;
 
 // Exact 0..7 enum & visual reading order verified against 0x140477D44 & 0x141A1B120.
 constexpr std::array<OptionEntryDesc, kOptionCount> kOptionItems = {{
-    {"gameplay_panel",        "lng_gameplay_options_button",        "Gameplay",        0x00410EC0},
-    {"controls_panel",        "lng_controls_options_button",        "Controls",        0x00416C60},
-    {"video_panel",           "lng_video_options_button",           "Video",           0x00476C40},
-    {"audio_panel",           "lng_audio_options_button",           "Audio",           0x00476CD0},
-    {"legal_panel",           "lng_legal_options_button",           "Legal",           0x00476D10},
-    {"credits_panel",         "lng_credits_options_button",         "Credits",         0x00476D50},
-    {"ea_account_panel",      "lng_eula_button",                    "EA Account",      0x00476C00},
-    {"save_management_panel", "lng_save_management_options_button", "Save Management", 0x00476C90},
+    {"gameplay_panel",        "lng_gameplay_options_button",        "Gameplay",        kRvaOptClickGameplay},
+    {"controls_panel",        "lng_controls_options_button",        "Controls",        kRvaOptClickControls},
+    {"video_panel",           "lng_video_options_button",           "Video",           kRvaOptClickVideo},
+    {"audio_panel",           "lng_audio_options_button",           "Audio",           kRvaOptClickAudio},
+    {"legal_panel",           "lng_legal_options_button",           "Legal",           kRvaOptClickLegal},
+    {"credits_panel",         "lng_credits_options_button",         "Credits",         kRvaOptClickCredits},
+    {"ea_account_panel",      "lng_eula_button",                    "EA Account",      kRvaOptClickEaAccount},
+    {"save_management_panel", "lng_save_management_options_button", "Save Management", kRvaOptClickSaveManagement},
 }};
 
 struct CmuiFuncVtable {
