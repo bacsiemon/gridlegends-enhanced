@@ -160,13 +160,19 @@ struct RealHudLayer {
     RectHandle minimapTrackSegs[12]{};
     RectHandle minimapSf{};
     RectHandle minimapDots[4]{};
+    void* speedoRpmDial = nullptr;
+    void* speedoDlc3Bg = nullptr;
     void* minimapBg = nullptr;
+    void* minimapDlc3Bg = nullptr;
     void* minimapArrow = nullptr;
     float lastMinimapRadiusPct = -1.0f;
     float lastMinimapIconScale = -1.0f;
     HudMinimapType lastMinimapType = HUD_MINIMAP_TYPE_COUNT;
     bool lastMinimapAutoRotate = true;
     float lastMinimapBgOpacityPct = -1.0f;
+    bool lastSpeedoDlc3 = false;
+    bool lastSpeedoBoost = false;
+    bool lastMinimapDlc3 = false;
     bool minimapStyleApplied = false;
     int minimapStyleAttempts = 0;
 };
@@ -758,9 +764,18 @@ void* CreateRealHudSlotElement(RealHudLayer& layer, int slot) {
 
     switch (slot) {
     case HUD_ELEM_SPEEDOMETER: {
-        SetChildVisible(el, "dlc3_dial_bg", false);
-        if (void* rpmDial = FindChild(el, "rpm_dial_texture")) {
-            SafeWriteElemAlignMargins(rpmDial, 0u, 0u, -2.0f, -18.0f, -2.0f, 0.0f);
+        layer.speedoDlc3Bg = FindChild(el, "dlc3_dial_bg");
+        if (layer.speedoDlc3Bg) {
+            SetElemVisible(layer.speedoDlc3Bg, false);
+        }
+        layer.lastSpeedoDlc3 = false;
+        layer.lastSpeedoBoost = false;
+        void* rpmDial = FindChild(el, "rpm_dial_texture");
+        layer.speedoRpmDial = rpmDial;
+        if (rpmDial) {
+            float rMT = 0.0f, rMB = 0.0f, rML = 0.0f, rMR = 0.0f;
+            GetSpeedoNormMargins(false, false, &rMT, &rMB, &rML, &rMR, nullptr, nullptr, nullptr, nullptr);
+            SafeWriteElemAlignMargins(rpmDial, 2u, 2u, rMT, rMB, rML, rMR);
 
             // Spawn authentic RPM dial notches (0..10 major ticks with upright numbers + half-ticks)
             constexpr uint32_t kColRedline = MakeRGBA(235, 58, 52, 255);
@@ -823,7 +838,11 @@ void* CreateRealHudSlotElement(RealHudLayer& layer, int slot) {
         fnSetW(el, 256.0f);
         fnSetH(el, 256.0f);
         SetChildVisible(el, "minimap_mask", false);
-        SetChildVisible(el, "dlc3_map_bg", false);
+        layer.minimapDlc3Bg = FindChild(el, "dlc3_map_bg");
+        if (layer.minimapDlc3Bg) {
+            SetElemVisible(layer.minimapDlc3Bg, false);
+        }
+        layer.lastMinimapDlc3 = false;
         {
             const auto& hlCfg = GetSettings().hudLayout;
             layer.minimapBg = FindChild(el, "minimap_bg");
@@ -1322,11 +1341,13 @@ void UpdateRealHudMinimapContents(RealHudLayer& layer, const HudLayoutSettings& 
     const float bgOpacityPct = std::clamp(cfg.minimapBgOpacityPct,
                                           kHudMinimapBgOpacityMinPct,
                                           kHudMinimapBgOpacityMaxPct);
+    const bool wantDlc3Map = IsActiveHudDlc3() && (cfg.minimapType == HUD_MINIMAP_TYPE_DEFAULT);
     if (std::fabs(radPct - layer.lastMinimapRadiusPct) < 0.25f &&
         std::fabs(iconScale - layer.lastMinimapIconScale) < 0.004f &&
         cfg.minimapType == layer.lastMinimapType &&
         cfg.minimapAutoRotate == layer.lastMinimapAutoRotate &&
-        std::fabs(bgOpacityPct - layer.lastMinimapBgOpacityPct) < 0.25f) {
+        std::fabs(bgOpacityPct - layer.lastMinimapBgOpacityPct) < 0.25f &&
+        wantDlc3Map == layer.lastMinimapDlc3) {
         return;
     }
     layer.lastMinimapRadiusPct = radPct;
@@ -1334,9 +1355,16 @@ void UpdateRealHudMinimapContents(RealHudLayer& layer, const HudLayoutSettings& 
     layer.lastMinimapType = cfg.minimapType;
     layer.lastMinimapAutoRotate = cfg.minimapAutoRotate;
     layer.lastMinimapBgOpacityPct = bgOpacityPct;
+    layer.lastMinimapDlc3 = wantDlc3Map;
 
     if (layer.minimapBg) {
         SetElemOpacity(layer.minimapBg, bgOpacityPct * 0.01f);
+    }
+    if (layer.minimapDlc3Bg) {
+        SetElemVisible(layer.minimapDlc3Bg, wantDlc3Map);
+        if (wantDlc3Map) {
+            SetElemOpacity(layer.minimapDlc3Bg, std::clamp(bgOpacityPct / kHudMinimapBgOpacityDefaultPct, 0.0f, 1.0f));
+        }
     }
 
     static constexpr float kTrackPts[12][2] = {
@@ -1548,6 +1576,25 @@ void UpdateRealHudSlot(RealHudLayer& layer, const HudLayoutSettings& cfg, int sl
         if (slot == HUD_ELEM_RACE_POSITIONS &&
             RefreshPerElemDynamicIcons(g_exeBase, layer.perElemAlign[slot])) {
             g_pv.measuredSyncFrames = std::max(g_pv.measuredSyncFrames, 2);
+        }
+    }
+
+    if (slot == HUD_ELEM_SPEEDOMETER) {
+        const bool wantDlc3  = IsActiveHudDlc3();
+        const bool wantBoost = IsActiveHudSpeedoBoost();
+        if (wantDlc3 != layer.lastSpeedoDlc3 || wantBoost != layer.lastSpeedoBoost) {
+            layer.lastSpeedoDlc3  = wantDlc3;
+            layer.lastSpeedoBoost = wantBoost;
+            float rMT = 0.0f, rMB = 0.0f, rML = 0.0f, rMR = 0.0f;
+            float dMT = 0.0f, dMB = 0.0f, dML = 0.0f, dMR = 0.0f;
+            GetSpeedoNormMargins(wantBoost, wantDlc3, &rMT, &rMB, &rML, &rMR, &dMT, &dMB, &dML, &dMR);
+            if (layer.speedoDlc3Bg) {
+                SetElemVisible(layer.speedoDlc3Bg, wantDlc3);
+                SafeWriteElemAlignMargins(layer.speedoDlc3Bg, 2u, 2u, dMT, dMB, dML, dMR);
+            }
+            if (layer.speedoRpmDial) {
+                SafeWriteElemAlignMargins(layer.speedoRpmDial, 2u, 2u, rMT, rMB, rML, rMR);
+            }
         }
     }
 
@@ -1777,7 +1824,9 @@ void UpdateHudLayoutPreview(void* screen,
     // Show Drift Score in preview when selected/hovered (so user can position it from frontend),
     // otherwise omit it so standard-race overlap preview matches typical races.
     const bool includeDrift = (hasSelection && selectedSlot == HUD_ELEM_DRIFT_SCORE);
-    const HudSolvedLayout solved = SolveHudLayout(cfg, aspect, includeDrift, editedSlot, editedAxis);
+    const HudSolvedLayout solved = SolveHudLayout(
+        cfg, aspect, includeDrift, editedSlot, editedAxis,
+        IsActiveHudSpeedoBoost(), IsActiveHudDlc3());
 
     const bool showPanel  = HudPreviewShowsPanel(cfg.previewMode);
     const bool showFs     = HudPreviewShowsFullscreen(cfg.previewMode);

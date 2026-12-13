@@ -78,7 +78,17 @@ HudSolvedLayout SolveHudLayout(const HudLayoutSettings& cfg,
                                bool includeDriftOnly = true,
                                int editedSlot = -1,
                                HudEditAxis editedAxis = HUD_EDIT_AXIS_BOTH,
-                               bool speedoHasBoost = false);
+                               bool speedoHasBoost = false,
+                               bool speedoHasDlc3 = false);
+
+// Live HUD state queries for slider bounds & OSD preview when paused in-race.
+bool IsActiveHudSpeedoBoost();
+bool IsActiveHudDlc3();
+
+// Shared Speedometer inner-node normalization margins (used by runtime layout and OSD preview).
+void GetSpeedoNormMargins(bool boostActive, bool dlc3Active,
+                          float* rpmMT, float* rpmMB, float* rpmML, float* rpmMR,
+                          float* dlcMT, float* dlcMB, float* dlcML, float* dlcMR);
 
 // Called from hud_motion.cpp inside the shared 11 HUD screen vtable hooks.
 bool IsHudLayoutRuntimeActive();

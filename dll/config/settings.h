@@ -446,7 +446,8 @@ inline void HudSlotEffectiveNominalBox(
     float* outH,
     float* outContentOffX = nullptr,
     float* outContentOffY = nullptr,
-    bool speedoHasBoost = false)
+    bool speedoHasBoost = false,
+    bool speedoHasDlc3 = false)
 {
     if (slot < 0 || slot >= HUD_ELEM_COUNT) return;
     const auto& info = kHudElementSlots[slot];
@@ -456,9 +457,14 @@ inline void HudSlotEffectiveNominalBox(
     float oy = info.contentOffY;
     const HudDriverIconMode iconMode = cfg.enabled ? cfg.driverIconMode : HUD_DRIVER_ICON_DEFAULT;
     const HudTeammateInfoMode tmMode = cfg.enabled ? cfg.teammateInfoMode : HUD_TEAMMATE_BELOW_CONTROLS;
-    if (slot == HUD_ELEM_SPEEDOMETER && speedoHasBoost) {
-        w = 334.0f;
-        h = 312.0f;
+    if (slot == HUD_ELEM_SPEEDOMETER) {
+        if (speedoHasBoost) {
+            w = 334.0f;
+            h = speedoHasDlc3 ? 319.0f : 312.0f;
+        } else if (speedoHasDlc3) {
+            w = 304.0f;
+            h = 306.0f;
+        }
     } else if (slot == HUD_ELEM_TEAMMATE_CONTROLS && tmMode != HUD_TEAMMATE_BELOW_CONTROLS) {
         w = 220.0f;
         h = 140.0f;

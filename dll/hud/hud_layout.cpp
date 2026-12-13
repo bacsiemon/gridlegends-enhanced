@@ -121,6 +121,7 @@ struct InnerNormBaseline {
     uint8_t normVAlign = 0;
     bool valid = false;
     bool modified = false;
+    bool needsReapply = false;
 };
 
 struct BoundSlotTargets {
@@ -155,11 +156,15 @@ struct HudLayoutScreenState {
     void* minimapCtrl = nullptr;
     void* minimapIconsElem = nullptr;
     void* minimapBgElem = nullptr;
+    void* minimapDlc3BgElem = nullptr;
+    bool minimapHasDlc3 = false;
+    bool minimapDlc3HiddenByMod = false;
     void* proximityBaseElem = nullptr;
     void* speedoRpmDialElem = nullptr;
     void* speedoDlc3BgElem = nullptr;
     void* speedoBoostPosElem = nullptr;
     bool speedoBoostActive = false;
+    bool speedoDlc3Active = false;
     float baseMinimapRadius = 0.0f;
     bool minimapRadiusModified = false;
     size_t appliedMinimapIconCount = 0;
@@ -173,6 +178,7 @@ struct HudLayoutScreenState {
     bool minimapCircleApplied = false;
     HudMinimapType appliedMinimapType = HUD_MINIMAP_TYPE_COUNT;
     float appliedMinimapBgOpacity = -1.0f;
+    float appliedMinimapDlc3BgOpacity = 1.0f;
     bool minimapBehaviorHooked = false;
     int minimapCircleAttempts = 0;
     bool teammateUnderRacePositions = false;
@@ -196,6 +202,8 @@ std::atomic<uint64_t> g_layoutRevision{1};
 std::atomic<bool> g_layoutActiveFlag{false};
 
 std::atomic<int> g_activeHudCount{0};
+std::atomic<bool> g_activeSpeedoBoost{false};
+std::atomic<bool> g_activeHudDlc3{false};
 
 HudLayoutScreenState g_screens[kMaxTrackedHudScreens]{};
 
@@ -312,28 +320,8 @@ bool DetectSpeedoBoostActive(void* boostPosElem) {
     return bar0 && SafeReadVisibleRaw(bar0);
 }
 
-void GetSpeedoNormMargins(bool boostActive,
-                          float* rpmMT, float* rpmMB, float* rpmML, float* rpmMR,
-                          float* dlcMT, float* dlcMB, float* dlcML, float* dlcMR) {
-    if (boostActive) {
-        if (rpmMT) *rpmMT = 31.0f;
-        if (rpmMB) *rpmMB = 9.0f;
-        if (rpmML) *rpmML = 31.0f;
-        if (rpmMR) *rpmMR = 31.0f;
-        if (dlcMT) *dlcMT = 11.0f;
-        if (dlcMB) *dlcMB = -11.0f;
-        if (dlcML) *dlcML = 11.0f;
-        if (dlcMR) *dlcMR = 11.0f;
-    } else {
-        if (rpmMT) *rpmMT = -2.0f;
-        if (rpmMB) *rpmMB = -18.0f;
-        if (rpmML) *rpmML = -2.0f;
-        if (rpmMR) *rpmMR = 0.0f;
-        if (dlcMT) *dlcMT = -22.0f;
-        if (dlcMB) *dlcMB = -38.0f;
-        if (dlcML) *dlcML = -22.0f;
-        if (dlcMR) *dlcMR = -20.0f;
-    }
+bool DetectSpeedoDlc3Active(void* dlc3BgElem) {
+    return dlc3BgElem && SafeReadVisibleRaw(dlc3BgElem);
 }
 
 bool SafeReadRect(void* elem, float outXYWH[4]) {
@@ -982,13 +970,43 @@ void ApplyMinimapSettings(HudLayoutScreenState& st, const HudLayoutSettings& cfg
     if (minimapElem && !st.minimapBgElem) {
         st.minimapBgElem = fnFindChild(minimapElem, "minimap_bg");
     }
+    if (minimapElem && !st.minimapDlc3BgElem) {
+        st.minimapDlc3BgElem = fnFindChild(minimapElem, "dlc3_map_bg");
+    }
+    const float targetOpacity = ClampF(cfg.minimapBgOpacityPct,
+                                       kHudMinimapBgOpacityMinPct,
+                                       kHudMinimapBgOpacityMaxPct) * 0.01f;
     if (st.minimapBgElem) {
-        const float targetOpacity = ClampF(cfg.minimapBgOpacityPct,
-                                           kHudMinimapBgOpacityMinPct,
-                                           kHudMinimapBgOpacityMaxPct) * 0.01f;
         if (std::fabs(targetOpacity - st.appliedMinimapBgOpacity) >= 0.002f) {
             if (SafeSetElemOpacity(st.minimapBgElem, targetOpacity)) {
                 st.appliedMinimapBgOpacity = targetOpacity;
+            }
+        }
+    }
+    if (st.minimapDlc3BgElem) {
+        const bool dlc3VisNow = SafeReadVisibleRaw(st.minimapDlc3BgElem);
+        if (dlc3VisNow) {
+            st.minimapHasDlc3 = true;
+            g_activeHudDlc3.store(true, std::memory_order_relaxed);
+        }
+        if (cfg.minimapType != HUD_MINIMAP_TYPE_DEFAULT) {
+            if (dlc3VisNow) {
+                SetHudElementVisibleSafe(g_exeBase, st.minimapDlc3BgElem, false);
+                st.minimapDlc3HiddenByMod = true;
+            }
+        } else {
+            if (st.minimapDlc3HiddenByMod) {
+                SetHudElementVisibleSafe(g_exeBase, st.minimapDlc3BgElem, true);
+                st.minimapDlc3HiddenByMod = false;
+            }
+            if (st.minimapHasDlc3 || dlc3VisNow) {
+                const float targetDlc3Op = ClampF(
+                    targetOpacity / (kHudMinimapBgOpacityDefaultPct * 0.01f), 0.0f, 1.0f);
+                if (std::fabs(targetDlc3Op - st.appliedMinimapDlc3BgOpacity) >= 0.002f) {
+                    if (SafeSetElemOpacity(st.minimapDlc3BgElem, targetDlc3Op)) {
+                        st.appliedMinimapDlc3BgOpacity = targetDlc3Op;
+                    }
+                }
             }
         }
     }
@@ -1156,12 +1174,13 @@ void ApplySlotInnerNorms(BoundSlotTargets& bs, bool normalize) {
         auto& in = bs.innerNorms[n];
         if (!in.valid) continue;
         if (normalize) {
-            if (!in.modified) {
+            if (!in.modified || in.needsReapply) {
                 if (SafeWriteElementAlignmentAndMargins(
                         g_exeBase, in.elem,
                         in.normHAlign, in.normVAlign,
                         in.normMarginTop, in.normMarginBottom, in.normMarginLeft, in.normMarginRight)) {
                     in.modified = true;
+                    in.needsReapply = false;
                     PropagateLayoutAndTransformDirty(in.elem, in.parent);
                 }
             }
@@ -1172,6 +1191,7 @@ void ApplySlotInnerNorms(BoundSlotTargets& bs, bool normalize) {
                         in.hAlign, in.vAlign,
                         in.marginTop, in.marginBottom, in.marginLeft, in.marginRight)) {
                     in.modified = false;
+                    in.needsReapply = false;
                     PropagateLayoutAndTransformDirty(in.elem, in.parent);
                 }
             }
@@ -1179,10 +1199,10 @@ void ApplySlotInnerNorms(BoundSlotTargets& bs, bool normalize) {
     }
 }
 
-void UpdateSpeedoInnerNorms(HudLayoutScreenState& st, bool boostActive) {
+void UpdateSpeedoInnerNorms(HudLayoutScreenState& st, bool boostActive, bool dlc3Active) {
     float rMT = 0.0f, rMB = 0.0f, rML = 0.0f, rMR = 0.0f;
     float dMT = 0.0f, dMB = 0.0f, dML = 0.0f, dMR = 0.0f;
-    GetSpeedoNormMargins(boostActive, &rMT, &rMB, &rML, &rMR, &dMT, &dMB, &dML, &dMR);
+    GetSpeedoNormMargins(boostActive, dlc3Active, &rMT, &rMB, &rML, &rMR, &dMT, &dMB, &dML, &dMR);
     auto& bs = st.slots[HUD_ELEM_SPEEDOMETER];
     for (size_t n = 0; n < bs.normCount; ++n) {
         auto& in = bs.innerNorms[n];
@@ -1203,7 +1223,7 @@ void UpdateSpeedoInnerNorms(HudLayoutScreenState& st, bool boostActive) {
             in.normMarginBottom = mb;
             in.normMarginLeft = ml;
             in.normMarginRight = mr;
-            in.modified = false;
+            in.needsReapply = true;
         }
     }
 }
@@ -1243,9 +1263,14 @@ void CacheHudLayoutTargets(HudLayoutScreenState& st) {
             ? fnFindChild(st.speedoRpmDialElem, "boost_gauge_position")
             : fnFindChild(carInst, "rpm_dial_texture.boost_gauge_position");
         st.speedoBoostActive  = DetectSpeedoBoostActive(st.speedoBoostPosElem);
+        st.speedoDlc3Active   = DetectSpeedoDlc3Active(st.speedoDlc3BgElem);
+        g_activeSpeedoBoost.store(st.speedoBoostActive, std::memory_order_relaxed);
+        if (st.speedoDlc3Active) {
+            g_activeHudDlc3.store(true, std::memory_order_relaxed);
+        }
         float rMT = 0.0f, rMB = 0.0f, rML = 0.0f, rMR = 0.0f;
         float dMT = 0.0f, dMB = 0.0f, dML = 0.0f, dMR = 0.0f;
-        GetSpeedoNormMargins(st.speedoBoostActive, &rMT, &rMB, &rML, &rMR, &dMT, &dMB, &dML, &dMR);
+        GetSpeedoNormMargins(st.speedoBoostActive, st.speedoDlc3Active, &rMT, &rMB, &rML, &rMR, &dMT, &dMB, &dML, &dMR);
         if (st.speedoRpmDialElem) {
             BindInnerNormToSlot(st.slots[HUD_ELEM_SPEEDOMETER], st.speedoRpmDialElem, 0xFFu, 0xFFu, rMT, rMB, rML, rMR);
         }
@@ -1513,6 +1538,17 @@ void RestoreAllSlotsToVanilla(HudLayoutScreenState& st) {
         st.appliedProximityScale = 1.0f;
         st.appliedProximityChildCount = 0;
     }
+    if (st.minimapDlc3BgElem) {
+        if (st.minimapDlc3HiddenByMod) {
+            SetHudElementVisibleSafe(g_exeBase, st.minimapDlc3BgElem, true);
+            st.minimapDlc3HiddenByMod = false;
+        }
+        if (std::fabs(st.appliedMinimapDlc3BgOpacity - 1.0f) >= 0.002f) {
+            if (SafeSetElemOpacity(st.minimapDlc3BgElem, 1.0f)) {
+                st.appliedMinimapDlc3BgOpacity = 1.0f;
+            }
+        }
+    }
 }
 
 void ApplySolvedLayoutToScreen(HudLayoutScreenState& st, const HudLayoutSettings& cfg, float aspectRatio,
@@ -1550,7 +1586,7 @@ void ApplySolvedLayoutToScreen(HudLayoutScreenState& st, const HudLayoutSettings
     }
 
     // Solve in vertical-aspect space (skip DriftScore on non-Drift screens; TeammateInfo only active when Floating)
-    HudSolvedLayout solved = SolveHudLayout(cfg, aspectRatio, st.isDriftScreen, editedSlot, editedAxis, st.speedoBoostActive);
+    HudSolvedLayout solved = SolveHudLayout(cfg, aspectRatio, st.isDriftScreen, editedSlot, editedAxis, st.speedoBoostActive, st.speedoDlc3Active);
 
     const float fullUiW = kUiRefHeightPx * solved.aspectRatio;
     const float uiOriginX = (st.visBaseW - fullUiW) * 0.5f;
@@ -1856,7 +1892,7 @@ void ApplySolvedLayoutToScreen(HudLayoutScreenState& st, const HudLayoutSettings
 
             float cOffX = info.contentOffX;
             float cOffY = info.contentOffY;
-            HudSlotEffectiveNominalBox(i, cfg, nullptr, nullptr, &cOffX, &cOffY, st.speedoBoostActive);
+            HudSlotEffectiveNominalBox(i, cfg, nullptr, nullptr, &cOffX, &cOffY, st.speedoBoostActive, st.speedoDlc3Active);
 
             for (size_t t = 0; t < bs.count; ++t) {
                 auto& base = bs.targets[t];
@@ -2193,7 +2229,8 @@ void GetHudElementSliderBounds(const HudLayoutSettings& cfg, int slot, float asp
                                float* outMinX, float* outMaxX, float* outMinY, float* outMaxY) {
     const HudSafeZone sz = ComputeHudSafeZone(cfg, aspectRatio);
     float nw = 200.0f, nh = 100.0f;
-    HudSlotEffectiveNominalBox(slot, cfg, &nw, &nh);
+    HudSlotEffectiveNominalBox(slot, cfg, &nw, &nh, nullptr, nullptr,
+                               IsActiveHudSpeedoBoost(), IsActiveHudDlc3());
     const float uw = nw / kUiPxPerVirtUnit;
     const float uh = nh / kUiPxPerVirtUnit;
     const float effScale = ComputeHudEffectiveScale(cfg, slot);
@@ -2235,7 +2272,8 @@ HudSolvedLayout SolveHudLayout(const HudLayoutSettings& cfg,
                                bool includeDriftOnly,
                                int editedSlot,
                                HudEditAxis editedAxis,
-                               bool speedoHasBoost) {
+                               bool speedoHasBoost,
+                               bool speedoHasDlc3) {
     HudSolvedLayout out{};
     out.aspectRatio = ClampF(aspectRatio, 1.20f, 4.00f);
     out.virtW = GetHudVirtualWidthUnits(out.aspectRatio);
@@ -2250,7 +2288,7 @@ HudSolvedLayout SolveHudLayout(const HudLayoutSettings& cfg,
         sl.effectiveScale = ComputeHudEffectiveScale(cfg, i);
 
         float nw = 200.0f, nh = 100.0f;
-        HudSlotEffectiveNominalBox(i, cfg, &nw, &nh, nullptr, nullptr, speedoHasBoost);
+        HudSlotEffectiveNominalBox(i, cfg, &nw, &nh, nullptr, nullptr, speedoHasBoost, speedoHasDlc3);
         float w = (nw / kUiPxPerVirtUnit) * sl.effectiveScale;
         float h = (nh / kUiPxPerVirtUnit) * sl.effectiveScale;
 
@@ -2321,6 +2359,9 @@ void UpdateHudLayoutForScreen(void* screen, void* visCtrl, const char* factoryNa
     if (factoryName && std::strstr(factoryName, "drift") != nullptr) {
         st->isDriftScreen = true;
     }
+    if (factoryName && std::strstr(factoryName, "dlc3") != nullptr) {
+        g_activeHudDlc3.store(true, std::memory_order_relaxed);
+    }
 
     HudLayoutSettings snap{};
     int editedSlot = -1;
@@ -2351,12 +2392,20 @@ void UpdateHudLayoutForScreen(void* screen, void* visCtrl, const char* factoryNa
     bool stateDrifted = false;
     {
         const bool boostNow = DetectSpeedoBoostActive(st->speedoBoostPosElem);
-        if (boostNow != st->speedoBoostActive) {
+        const bool dlc3Now  = DetectSpeedoDlc3Active(st->speedoDlc3BgElem);
+        if (boostNow != st->speedoBoostActive || dlc3Now != st->speedoDlc3Active) {
             st->speedoBoostActive = boostNow;
-            UpdateSpeedoInnerNorms(*st, boostNow);
+            st->speedoDlc3Active  = dlc3Now;
+            g_activeSpeedoBoost.store(boostNow, std::memory_order_relaxed);
+            if (dlc3Now) {
+                g_activeHudDlc3.store(true, std::memory_order_relaxed);
+            }
+            UpdateSpeedoInnerNorms(*st, boostNow, dlc3Now);
             if (GetSettings().logVerbose) {
-                LogInfo("[HUDLayout] Speedometer boost state -> %s (screen=%p)",
-                        boostNow ? "ON (334x312)" : "OFF (270x252)", st->screen);
+                float effW = 0.0f, effH = 0.0f;
+                HudSlotEffectiveNominalBox(HUD_ELEM_SPEEDOMETER, snap, &effW, &effH, nullptr, nullptr, boostNow, dlc3Now);
+                LogInfo("[HUDLayout] Speedometer state -> boost=%s dlc3=%s (%.0fx%.0f, screen=%p)",
+                        boostNow ? "ON" : "OFF", dlc3Now ? "ON" : "OFF", effW, effH, st->screen);
             }
             stateDrifted = true;
         }
@@ -2442,10 +2491,53 @@ void OnHudScreenDestroyedForLayout(void* screen) {
             int prev = g_activeHudCount.fetch_sub(1, std::memory_order_relaxed);
             if (prev <= 1) {
                 g_activeHudCount.store(0, std::memory_order_relaxed);
+                g_activeSpeedoBoost.store(false, std::memory_order_relaxed);
+                g_activeHudDlc3.store(false, std::memory_order_relaxed);
                 ResetMinimapBehaviorRuntimeState();
             }
             return;
         }
+    }
+}
+
+bool IsActiveHudSpeedoBoost() {
+    return g_activeSpeedoBoost.load(std::memory_order_relaxed);
+}
+
+bool IsActiveHudDlc3() {
+    return g_activeHudDlc3.load(std::memory_order_relaxed);
+}
+
+void GetSpeedoNormMargins(bool boostActive, bool dlc3Active,
+                          float* rpmMT, float* rpmMB, float* rpmML, float* rpmMR,
+                          float* dlcMT, float* dlcMB, float* dlcML, float* dlcMR) {
+    if (boostActive) {
+        if (rpmMT) *rpmMT = 31.0f;
+        if (rpmMB) *rpmMB = dlc3Active ? 16.0f : 9.0f;
+        if (rpmML) *rpmML = 31.0f;
+        if (rpmMR) *rpmMR = 31.0f;
+        if (dlcMT) *dlcMT = 11.0f;
+        if (dlcMB) *dlcMB = dlc3Active ? -4.0f : -11.0f;
+        if (dlcML) *dlcML = 11.0f;
+        if (dlcMR) *dlcMR = 11.0f;
+    } else if (dlc3Active) {
+        if (rpmMT) *rpmMT = 18.0f;
+        if (rpmMB) *rpmMB = 16.0f;
+        if (rpmML) *rpmML = 16.0f;
+        if (rpmMR) *rpmMR = 16.0f;
+        if (dlcMT) *dlcMT = -2.0f;
+        if (dlcMB) *dlcMB = -4.0f;
+        if (dlcML) *dlcML = -4.0f;
+        if (dlcMR) *dlcMR = -4.0f;
+    } else {
+        if (rpmMT) *rpmMT = -2.0f;
+        if (rpmMB) *rpmMB = -18.0f;
+        if (rpmML) *rpmML = -2.0f;
+        if (rpmMR) *rpmMR = 0.0f;
+        if (dlcMT) *dlcMT = -22.0f;
+        if (dlcMB) *dlcMB = -38.0f;
+        if (dlcML) *dlcML = -22.0f;
+        if (dlcMR) *dlcMR = -20.0f;
     }
 }
 
