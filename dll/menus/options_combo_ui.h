@@ -35,4 +35,7 @@ bool HandleOptionsComboBackPressed(void* screen);
 // Force-close any open floating dropdown (e.g. when entering FOV sub-menu or closing screen).
 void CloseOptionsComboDropdown(void* screen);
 
+// True while a floating combo dropdown is currently open.
+bool IsOptionsComboDropdownOpen();
+
 } // namespace glmod

@@ -1,5 +1,6 @@
 #include "menus/options_combo_ui.h"
 #include "menus/gameplay_fov_menu.h"
+#include "menus/slider_text_input.h"
 #include "core/logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -1745,6 +1746,7 @@ bool EnsureDropdownPoolCreated(void* screen) {
 
 void OpenDropdownForCombo(ComboRecord* rec, void* inputCtx) {
     if (!rec || !rec->widget || !rec->screen || !rec->rowElem) return;
+    CancelSliderTextInput();
 
     std::vector<std::string> options;
     bool ok = false;
@@ -2078,6 +2080,7 @@ void Hook_SliderTrackCbCopy(void* dstCapture, const void* srcCapture) {
     SafeReadPtr(reinterpret_cast<uintptr_t>(sliderWidget) + kOffComboNextArrow, &nextBtn);
     HideArrowVisualOnly(prevBtn);
     HideArrowVisualOnly(nextBtn);
+    OnSliderConstructed(sliderWidget);
 }
 
 // ---- Cloned BaseComboExtendedControl vtable hooks ----
@@ -2150,7 +2153,7 @@ void Hook_ComboUpdate(void* widget, float dt, void* inputCtx) {
     // Note: Left/Right arrow stepping is intentionally left 100% to native BaseComboExtendedControl::Update
     // (0x1408E4D70 -> prevArrow/nextArrow force-press -> 0x1408E56E3), which moves strictly 1 option per tap
     // with native repeat and tick audio. Stepping manually here would double-step (+2/-2)!
-    if (!inputCtx || !focused || g_dd.isOpen || !IsElemEnabled(rec->rowElem)) {
+    if (!inputCtx || !focused || g_dd.isOpen || IsSliderTextInputActive() || !IsElemEnabled(rec->rowElem)) {
         return;
     }
 
@@ -2385,6 +2388,7 @@ bool InitOptionsComboUi(uintptr_t exeBase) {
                       reinterpret_cast<void*>(exeBase + kRvaOrigEditDevFfbBoolMove),
                       reinterpret_cast<void*>(exeBase + kRvaOrigEditDevFfbBoolDestroy));
 
+    InitSliderTextInput(exeBase);
     g_initialized = true;
     LogInfo("[ComboUI] Initialized Switch + Label, Floating Dropdown, Slider Arrow-Hide & Audio/Controls hooks.");
     return true;
@@ -2396,6 +2400,7 @@ void RegisterVideoOptionsScreen(void* videoScreen) {
 
 void ResetOptionsComboUiForScreen(void* screen) {
     if (!g_initialized) return;
+    CancelSliderTextInput();
     if (g_dd.isOpen) {
         CloseDropdownInternal(false);
     }
@@ -2533,6 +2538,9 @@ void OnOptionsComboWidgetCreated(void* screen, void* widget, void* rowElem) {
 
 bool HandleOptionsComboBackPressed(void* screen) {
     if (!g_initialized) return false;
+    if (HandleSliderTextInputBackPressed()) {
+        return true;
+    }
     if (screen && g_dd.screen && screen != g_dd.screen) return false;
     if (g_dd.isOpen) {
         g_dd.backSuppressFrames = 6;
@@ -2547,9 +2555,15 @@ bool HandleOptionsComboBackPressed(void* screen) {
 }
 
 void CloseOptionsComboDropdown(void* screen) {
-    if (!g_initialized || !g_dd.isOpen) return;
+    if (!g_initialized) return;
+    CancelSliderTextInput();
+    if (!g_dd.isOpen) return;
     if (screen && g_dd.screen && screen != g_dd.screen) return;
     CloseDropdownInternal(false);
+}
+
+bool IsOptionsComboDropdownOpen() {
+    return g_initialized && g_dd.isOpen;
 }
 
 } // namespace glmod

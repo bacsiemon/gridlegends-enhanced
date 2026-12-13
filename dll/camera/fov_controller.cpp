@@ -1,4 +1,5 @@
 #include "camera/fov_controller.h"
+#include "menus/slider_text_input.h"
 #include "config/settings.h"
 #include "core/logger.h"
 #include "fixes/sponsor_progress_fix.h"
@@ -310,6 +311,7 @@ void StartModWorker(HMODULE selfModule) {
 }
 
 void StopModWorker() {
+    ShutdownSliderTextInput();
     g_stopFlag.store(true, std::memory_order_relaxed);
     if (g_workerThread.joinable()) {
         g_workerThread.join();

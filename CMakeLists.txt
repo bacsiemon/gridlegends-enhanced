@@ -53,6 +53,7 @@ set(GL_MOD_SOURCES
 
     # Native menus & boot flow
     dll/menus/options_combo_ui.cpp
+    dll/menus/slider_text_input.cpp
     dll/menus/gameplay_fov_menu.cpp
     dll/menus/video_options_menu.cpp
     dll/menus/main_menu_options_list.cpp
