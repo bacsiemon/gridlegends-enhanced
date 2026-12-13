@@ -1,0 +1,27 @@
+{
+  "memory": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "py -3 ./hooks/memory_hook.py --event session_start"
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "py -3 ./hooks/memory_hook.py --event pre_invocation"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "invoke_subagent|swarm|run_workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py -3 ./hooks/memory_hook.py --event pre_tool_use"
+          }
+        ]
+      }
+    ]
+  }
+}
