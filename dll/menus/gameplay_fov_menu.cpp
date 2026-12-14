@@ -6,6 +6,7 @@
 #include "hud/hud_layout.h"
 #include "hud/hud_layout_preview.h"
 #include "hud/hud_motion.h"
+#include "hud/hud_curve.h"
 #include "core/game_rvas.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -177,6 +178,7 @@ enum HudLayoutComboKind : uint64_t {
     HUD_LAYOUT_COMBO_MINIMAP_ICON_AUTO_SCALE = 9,
     HUD_LAYOUT_COMBO_MINIMAP_TYPE = 10,
     HUD_LAYOUT_COMBO_MINIMAP_AUTO_ROTATE = 11,
+    HUD_LAYOUT_COMBO_CURVE_MODE = 12,
 };
 
 enum HudLayoutSliderKind : uint64_t {
@@ -189,6 +191,7 @@ enum HudLayoutSliderKind : uint64_t {
     HUD_LAYOUT_SLIDER_MINIMAP_RADIUS = 6,
     HUD_LAYOUT_SLIDER_MINIMAP_ICON_SIZE = 7,
     HUD_LAYOUT_SLIDER_MINIMAP_BG_OPACITY = 8,
+    HUD_LAYOUT_SLIDER_CURVE_STRENGTH = 9,
 };
 
 struct GameplayMenuState {
@@ -226,6 +229,11 @@ struct GameplayMenuState {
     float savedHudMotion[HUD_MOTION_COUNT] = {};
     void* hudMotionRollToggle = nullptr;
     bool savedHudMotionRoll = kHudMotionRollDefault;
+    void* hudCurveCombo = nullptr;
+    void* hudCurveStrengthSlider = nullptr;
+    void* hudCurveStrengthRow = nullptr;
+    HudCurveMode savedHudCurveMode = HUD_CURVE_OFF;
+    float savedHudCurveStrengthPct = kHudCurveStrengthDefault;
 
     // HUD Layout global controls (live on main OSD tab) & per-element submenu widgets
     void* hudLayoutBackBtn = nullptr;
@@ -314,6 +322,11 @@ struct GameplayMenuState {
         }
         hudMotionRollToggle = nullptr;
         savedHudMotionRoll = kHudMotionRollDefault;
+        hudCurveCombo = nullptr;
+        hudCurveStrengthSlider = nullptr;
+        hudCurveStrengthRow = nullptr;
+        savedHudCurveMode = HUD_CURVE_OFF;
+        savedHudCurveStrengthPct = kHudCurveStrengthDefault;
 
         hudLayoutBackBtn = nullptr;
         hudLayoutResetBtn = nullptr;
@@ -884,6 +897,8 @@ void SnapshotSavedFovs() {
         g_ui.savedHudMotion[i] = cfg.hudMotion[i];
     }
     g_ui.savedHudMotionRoll = cfg.hudMotionRoll;
+    g_ui.savedHudCurveMode = cfg.hudCurveMode;
+    g_ui.savedHudCurveStrengthPct = cfg.hudCurveStrengthPct;
     g_ui.savedHudLayout = cfg.hudLayout;
 }
 
@@ -941,6 +956,14 @@ HudContentAlign ComboIdxToTimingAlign(uint8_t idx) {
         case 4u: return HUD_ALIGN_RIGHT;
         default: return HUD_ALIGN_AUTO;
     }
+}
+
+void RefreshHudCurveStrengthRowVisibility() {
+    if (!g_ui.hudCurveStrengthRow) return;
+    const bool show = !g_ui.inHudMotionSubmenu &&
+                      g_ui.activeHudElemSubmenu < 0 &&
+                      GetSettings().hudCurveMode != HUD_CURVE_OFF;
+    SetRowVisibleAndEnabled(g_ui.hudCurveStrengthRow, show);
 }
 
 void HideConditionalHudElemRows() {
@@ -1102,6 +1125,12 @@ void UpdateHudLayoutChangedDots() {
     if (g_ui.hudLayoutMinimapBgOpacitySlider) {
         fnDot(g_ui.hudLayoutMinimapBgOpacitySlider, (std::fabs(cur.minimapBgOpacityPct - sav.minimapBgOpacityPct) >= 0.5f) ? 1 : 0);
     }
+    if (g_ui.hudCurveCombo) {
+        fnDot(g_ui.hudCurveCombo, (GetSettings().hudCurveMode != g_ui.savedHudCurveMode) ? 1 : 0);
+    }
+    if (g_ui.hudCurveStrengthSlider) {
+        fnDot(g_ui.hudCurveStrengthSlider, (std::fabs(GetSettings().hudCurveStrengthPct - g_ui.savedHudCurveStrengthPct) >= 0.5f) ? 1 : 0);
+    }
 }
 
 void SyncHudLayoutControlsFromSettings(bool refreshPreview, int editedSlot = -1, HudEditAxis editedAxis = HUD_EDIT_AXIS_BOTH) {
@@ -1188,10 +1217,17 @@ void SyncHudLayoutControlsFromSettings(bool refreshPreview, int editedSlot = -1,
     if (g_ui.hudLayoutMinimapBgOpacitySlider) {
         fnSetSlider(g_ui.hudLayoutMinimapBgOpacitySlider, hl.minimapBgOpacityPct);
     }
+    if (g_ui.hudCurveCombo) {
+        fnSetCombo(g_ui.hudCurveCombo, static_cast<uint8_t>(GetSettings().hudCurveMode));
+    }
+    if (g_ui.hudCurveStrengthSlider) {
+        fnSetSlider(g_ui.hudCurveStrengthSlider, GetSettings().hudCurveStrengthPct);
+    }
     g_ui.suppressLayoutCb = false;
 
     UpdateHudLayoutChangedDots();
     RefreshActiveHudElemSubmenuVisibility();
+    RefreshHudCurveStrengthRowVisibility();
 
     if (refreshPreview && ShouldShowHudLayoutPreview(g_ui.currentScreen)) {
         RefreshHudLayoutPreview(g_ui.currentScreen, GetCurrentPreviewSlot(), editedSlot, editedAxis);
@@ -1262,6 +1298,9 @@ void RevertUnsavedHudMotionChanges() {
     }
     cfg.hudMotionRoll = g_ui.savedHudMotionRoll;
     SyncHudMotionAtomicsFromSettings();
+    cfg.hudCurveMode = g_ui.savedHudCurveMode;
+    cfg.hudCurveStrengthPct = g_ui.savedHudCurveStrengthPct;
+    SyncHudCurveAtomicsFromSettings();
 }
 
 bool HasVanillaUnsavedChanges(void* screen) {
@@ -1274,6 +1313,10 @@ bool HasCustomUnsavedChanges() {
         return true;
     }
     const auto& cfg = GetSettings();
+    if (cfg.hudCurveMode != g_ui.savedHudCurveMode ||
+        std::fabs(cfg.hudCurveStrengthPct - g_ui.savedHudCurveStrengthPct) >= 0.5f) {
+        return true;
+    }
     if (cfg.hudMotionRoll != g_ui.savedHudMotionRoll) {
         return true;
     }
@@ -1356,6 +1399,7 @@ void SetHudMotionSubmenuOpen(bool open) {
     for (void* row : g_ui.hudMotionSubmenuRows) {
         SetRowVisibleAndEnabled(row, open);
     }
+    RefreshHudCurveStrengthRowVisibility();
     g_ui.activeCustomHoverCtrl = nullptr;
     RefreshApplyButtonVisibility(g_ui.currentScreen);
 
@@ -1409,6 +1453,7 @@ void SetHudElemSubmenuOpen(int slot) {
     for (void* row : g_ui.osdRows) {
         SetRowVisibleAndEnabled(row, !open);
     }
+    RefreshHudCurveStrengthRowVisibility();
     for (int i = 0; i < HUD_ELEM_COUNT; ++i) {
         if (g_ui.hudElemVanillaToggleRow[i]) {
             SetRowVisibleAndEnabled(g_ui.hudElemVanillaToggleRow[i], open && (i == slot));
@@ -2232,6 +2277,16 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         LogInfo("[Menu] Minimap Auto Rotate -> %s", autoRot ? "ON" : "OFF");
         break;
     }
+    case HUD_LAYOUT_COMBO_CURVE_MODE: {
+        if (val >= HUD_CURVE_COUNT) return;
+        auto newMode = static_cast<HudCurveMode>(val);
+        if (GetSettings().hudCurveMode == newMode) return;
+        NotifyHudCurveModeChanged(newMode);
+        SyncHudLayoutControlsFromSettings(false, -1, HUD_EDIT_AXIS_BOTH);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] HUD Curve -> %s", kHudCurveModes[val].label);
+        break;
+    }
     }
 }
 
@@ -2342,6 +2397,15 @@ void Hook_OnHudLayoutSliderChanged(void* capture, const float* newValPtr) {
     case HUD_LAYOUT_SLIDER_MINIMAP_BG_OPACITY:
         applyMinimapPct(hl.minimapBgOpacityPct, kHudMinimapBgOpacityMinPct, kHudMinimapBgOpacityMaxPct, kHudMinimapBgOpacityStepPct);
         break;
+    case HUD_LAYOUT_SLIDER_CURVE_STRENGTH: {
+        const float pct = std::round(std::clamp(rawVal, kHudCurveStrengthMin, kHudCurveStrengthMax) / kHudCurveStrengthStep) * kHudCurveStrengthStep;
+        if (std::fabs(GetSettings().hudCurveStrengthPct - pct) < 0.5f) return;
+        NotifyHudCurveStrengthChanged(pct);
+        UpdateHudLayoutChangedDots();
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] HUD Curve Strength -> %.0f%%", pct);
+        break;
+    }
     }
 }
 
@@ -2432,8 +2496,11 @@ void* Hook_HudLayoutComboFactoryInvoke(void* capture, void** pPanel, const char*
     void* widget = nullptr;
     const bool isGlobalOsdRow = (kind == HUD_LAYOUT_COMBO_ENABLED ||
                                  kind == HUD_LAYOUT_COMBO_PREVENT_OVERLAP ||
-                                 kind == HUD_LAYOUT_COMBO_PREVIEW_MODE);
-    const int hoverTag = isGlobalOsdRow ? kPreviewHoverOverview : kPreviewHoverLeave;
+                                 kind == HUD_LAYOUT_COMBO_PREVIEW_MODE ||
+                                 kind == HUD_LAYOUT_COMBO_CURVE_MODE);
+    const int hoverTag = (isGlobalOsdRow && kind != HUD_LAYOUT_COMBO_CURVE_MODE)
+                             ? kPreviewHoverOverview
+                             : kPreviewHoverLeave;
 
     static constexpr const char* kBoolLabels[2] = {"Off", "On"};
 
@@ -2561,6 +2628,17 @@ void* Hook_HudLayoutComboFactoryInvoke(void* capture, void** pPanel, const char*
             hoverTag);
         g_ui.hudLayoutMinimapAutoRotateToggle = widget;
         break;
+    case HUD_LAYOUT_COMBO_CURVE_MODE: {
+        const char* labels[HUD_CURVE_COUNT]{};
+        for (int i = 0; i < HUD_CURVE_COUNT; ++i) labels[i] = kHudCurveModes[i].label;
+        widget = CreateNativeComboU8Row(
+            screen, panel, elemPath, rowElem,
+            "HUD Curve", labels, HUD_CURVE_COUNT, static_cast<uint8_t>(GetSettings().hudCurveMode), kind,
+            "Apply a curved visor or 3D angled cockpit effect to the in-race HUD.",
+            hoverTag);
+        g_ui.hudCurveCombo = widget;
+        break;
+    }
     }
 
     if (isGlobalOsdRow) {
@@ -2737,6 +2815,15 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
         infoText = "Opacity of the minimap background (0% to 100%).";
         initVal  = hl.minimapBgOpacityPct;
         break;
+    case HUD_LAYOUT_SLIDER_CURVE_STRENGTH:
+        desc.minVal = kHudCurveStrengthMin;
+        desc.maxVal = kHudCurveStrengthMax;
+        desc.step   = kHudCurveStrengthStep;
+        desc.formatter.vtable = &g_hudScaleFormatterVtable;
+        label    = "Curve Strength";
+        infoText = "Adjust the intensity of the HUD curve effect (0% to 100%).";
+        initVal  = GetSettings().hudCurveStrengthPct;
+        break;
     }
 
     void* uniqueSlider = nullptr;
@@ -2770,6 +2857,7 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
     case HUD_LAYOUT_SLIDER_MINIMAP_RADIUS:     g_ui.hudLayoutMinimapRadiusSlider    = slider; break;
     case HUD_LAYOUT_SLIDER_MINIMAP_ICON_SIZE:  g_ui.hudLayoutMinimapIconSizeSlider  = slider; break;
     case HUD_LAYOUT_SLIDER_MINIMAP_BG_OPACITY: g_ui.hudLayoutMinimapBgOpacitySlider = slider; break;
+    case HUD_LAYOUT_SLIDER_CURVE_STRENGTH:     g_ui.hudCurveStrengthSlider         = slider; break;
     }
 
     CmuiFunc onChanged{};
@@ -2781,8 +2869,11 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
 
     const bool isGlobalOsdRow = (kind == HUD_LAYOUT_SLIDER_GLOBAL_SCALE ||
                                  kind == HUD_LAYOUT_SLIDER_SAFE_WIDTH ||
-                                 kind == HUD_LAYOUT_SLIDER_SAFE_HEIGHT);
-    const int hoverTag = isGlobalOsdRow ? kPreviewHoverOverview : kPreviewHoverLeave;
+                                 kind == HUD_LAYOUT_SLIDER_SAFE_HEIGHT ||
+                                 kind == HUD_LAYOUT_SLIDER_CURVE_STRENGTH);
+    const int hoverTag = (isGlobalOsdRow && kind != HUD_LAYOUT_SLIDER_CURVE_STRENGTH)
+                             ? kPreviewHoverOverview
+                             : kPreviewHoverLeave;
 
     BindCustomHoverInfo(screen, slider, infoText, nullptr, hoverTag);
     BindSliderChildrenCustomHoverInfo(screen, slider, infoText, hoverTag);
@@ -2791,7 +2882,14 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
     fnSetSliderVal(slider, initVal);
     g_ui.suppressLayoutCb = false;
 
-    if (isGlobalOsdRow) {
+    if (kind == HUD_LAYOUT_SLIDER_CURVE_STRENGTH) {
+        g_ui.osdWidgets.push_back(slider);
+        if (pRowElem && *pRowElem) {
+            g_ui.hudCurveStrengthRow = *pRowElem;
+            g_ui.osdRows.push_back(*pRowElem);
+            SetRowVisibleAndEnabled(*pRowElem, GetSettings().hudCurveMode != HUD_CURVE_OFF);
+        }
+    } else if (isGlobalOsdRow) {
         g_ui.osdWidgets.push_back(slider);
         if (pRowElem && *pRowElem) {
             g_ui.osdRows.push_back(*pRowElem);
@@ -2910,9 +3008,10 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
 
         // Append all new Tab 2 entries FIRST so vector reallocation completes before reordering/wrapping:
         constexpr ptrdiff_t kSharedElemCtrlCount = 16; // TeammateInfoMode, DriverIcon, Anchor, Align, TimingAlign, Mirror, PosX, PosY, Scale, MinimapType, AutoRotate, BgOpacity, Radius, IconSize, AutoScaleIcons, Reset
-        constexpr ptrdiff_t kAddedOsdEntries     = 1 + 6 + HUD_ELEM_COUNT + 6 + 1 + kSharedElemCtrlCount;
+        constexpr ptrdiff_t kAddedOsdEntries     = 1 + 2 + 6 + HUD_ELEM_COUNT + 6 + 1 + kSharedElemCtrlCount;
         const ptrdiff_t idxMotionBtn  = origOsdRows;
-        const ptrdiff_t idxGlobals    = idxMotionBtn + 1;
+        const ptrdiff_t idxCurveCtrls = idxMotionBtn + 1;
+        const ptrdiff_t idxGlobals    = idxCurveCtrls + 2;
         const ptrdiff_t idxElemBtns   = idxGlobals + 6;
         const ptrdiff_t idxMotionSub  = idxElemBtns + HUD_ELEM_COUNT;
         const ptrdiff_t idxElemBack   = idxMotionSub + 6;
@@ -2933,11 +3032,14 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
             fnAddWidget(cfg, kTabIdxOsd, kWidgetTypeSlider, &fn);
         };
 
-        // 3a. HUD Motion button
+        // 3a. HUD Motion button + HUD Curve controls
         CmuiFunc hudMotionBtnFn{};
         hudMotionBtnFn.vtable = &g_hudMotionBtnFactoryVtable;
         hudMotionBtnFn.capture[0] = reinterpret_cast<uint64_t>(screen);
         fnAddWidget(cfg, kTabIdxOsd, kWidgetTypeButton, &hudMotionBtnFn);
+
+        addLayoutCombo(HUD_LAYOUT_COMBO_CURVE_MODE);
+        addLayoutSlider(HUD_LAYOUT_SLIDER_CURVE_STRENGTH);
 
         // 3b. 6 global HUD Layout controls (live directly on main OSD tab)
         addLayoutCombo(HUD_LAYOUT_COMBO_ENABLED);
@@ -3095,8 +3197,10 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
             // Main OSD tab rows:
             //   1. Visibility (renamed vanilla "Full" master combo) at very top
             order.push_back(0);
-            //   2. HUD Motion + 6 global HUD Layout controls
+            //   2. HUD Motion + HUD Curve controls + 6 global HUD Layout controls
             order.push_back(idxMotionBtn);
+            order.push_back(idxCurveCtrls);
+            order.push_back(idxCurveCtrls + 1);
             for (ptrdiff_t i = 0; i < 6; ++i) order.push_back(idxGlobals + i);
             //   3. HUD element submenus in clockwise screen order starting from Top Left
             for (HudElementSlot s : kOsdElementOrder) order.push_back(idxElemBtns + s);
@@ -3131,6 +3235,8 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
             order.reserve(static_cast<size_t>(total));
             order.push_back(0);
             order.push_back(idxMotionBtn);
+            order.push_back(idxCurveCtrls);
+            order.push_back(idxCurveCtrls + 1);
             for (ptrdiff_t i = 0; i < 6; ++i) order.push_back(idxGlobals + i);
             for (HudElementSlot s : kOsdElementOrder) order.push_back(idxElemBtns + s);
             for (ptrdiff_t i = 1; i < origOsdRows; ++i) order.push_back(i);
@@ -3187,6 +3293,7 @@ void Hook_OnApply(void* capture) {
     CloseOptionsComboDropdown(g_ui.currentScreen);
     SaveAllCameraFovsToIni();
     SaveAllHudMotionToIni();
+    SaveHudCurveToIni();
     SaveHudLayoutToIni();
     SnapshotSavedFovs();
     SyncSlidersFromSettings();
@@ -3201,6 +3308,10 @@ void Hook_OnRestoreDefaults(void* capture) {
     CloseOptionsComboDropdown(g_ui.currentScreen);
     RestoreAllCamerasToVanilla();
     RestoreAllHudMotionToDefaults();
+    GetSettings().hudCurveMode = HUD_CURVE_OFF;
+    GetSettings().hudCurveStrengthPct = kHudCurveStrengthDefault;
+    SyncHudCurveAtomicsFromSettings();
+    SaveHudCurveToIni();
     GetSettings().hudLayout.ResetToDefaults();
     NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
     SaveHudLayoutToIni();

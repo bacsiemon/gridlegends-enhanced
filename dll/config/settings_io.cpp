@@ -87,6 +87,10 @@ float SanitizeHudMinimapBgOpacityPct(float v) {
     return SanitizeSteppedFloat(v, kHudMinimapBgOpacityMinPct, kHudMinimapBgOpacityMaxPct, kHudMinimapBgOpacityStepPct);
 }
 
+float SanitizeHudCurveStrengthPct(float v) {
+    return SanitizeSteppedFloat(v, kHudCurveStrengthMin, kHudCurveStrengthMax, kHudCurveStrengthStep);
+}
+
 template <typename Enum, typename Table>
 bool MatchOptionTable(const std::string& lo, const Table& table, Enum* out) {
     for (size_t i = 0; i < table.size(); ++i) {
@@ -141,6 +145,14 @@ bool ParseHudMinimapType(const std::string& token, HudMinimapType* out) {
     if (lo == "expanded" || lo == "circle" || lo == "circle expanded") lo = "circleexpanded";
     if (lo == "full" || lo == "gt" || lo == "granturismo" || lo == "gran turismo" || lo == "full view") lo = "fullview";
     return MatchOptionTable(lo, kHudMinimapTypes, out);
+}
+
+bool ParseHudCurveMode(const std::string& token, HudCurveMode* out) {
+    std::string lo = ToLowerCopy(Trim(token));
+    if (lo == "fm5") lo = "spherical";
+    else if (lo == "hd2") lo = "visor";
+    else if (lo == "fm7") lo = "angled";
+    return MatchOptionTable(lo, kHudCurveModes, out);
 }
 
 void ParseHudElementEntry(int slot, const std::string& val, HudLayoutSettings& layout) {
@@ -287,7 +299,10 @@ bool WriteDefaultIniIfMissing() {
         "Motion2DVertical = 50\n"
         "Motion3D = 50\n"
         "SpeedZoomOut = 50\n"
-        "Rotation = true\n\n"
+        "Rotation = true\n"
+        "; HUD curve effect: Off, Spherical, Visor, Angled\n"
+        "HudCurve = Off\n"
+        "HudCurveStrength = 50\n\n"
         "[HUDLayout]\n"
         "; Customizable HUD element anchors, vertical-aspect positions (178x100 on 16:9), safe zone, and scales.\n"
         "Enabled = false\n"
@@ -388,6 +403,13 @@ bool LoadSettingsFromIni() {
         } else if (section == "HUD") {
             if (key == "Rotation" || key == "RollMotion") {
                 parsed.hudMotionRoll = ParseBool(val, parsed.hudMotionRoll);
+            } else if (key == "HudCurve") {
+                HudCurveMode cm = parsed.hudCurveMode;
+                if (ParseHudCurveMode(val, &cm)) {
+                    parsed.hudCurveMode = cm;
+                }
+            } else if (key == "HudCurveStrength") {
+                parsed.hudCurveStrengthPct = SanitizeHudCurveStrengthPct(ParseFloat(val, kHudCurveStrengthDefault));
             } else {
                 for (int i = 0; i < HUD_MOTION_COUNT; ++i) {
                     if (key == kHudMotionSlots[i].iniKey) {
@@ -450,7 +472,7 @@ bool LoadSettingsFromIni() {
     parsed.pollIntervalMs = std::clamp(parsed.pollIntervalMs, 1, 100);
     g_settings = parsed;
     LogInfo(
-        "Loaded settings: enabled=%d skipIntro=%d fixSponsorProgress=%d keepSponsorProgressOnSwitch=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f Roll=%d) | HUDLayout(en=%d scale=%.0f%% safe=%.0f%%x%.0f%% mapRad=%.0f%% mapIcon=%.0f%% auto=%d mapType=%s mapRot=%d mapBg=%.0f%% overlap=%d preview=%s)",
+        "Loaded settings: enabled=%d skipIntro=%d fixSponsorProgress=%d keepSponsorProgressOnSwitch=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f Roll=%d Curve=%s@%.0f%%) | HUDLayout(en=%d scale=%.0f%% safe=%.0f%%x%.0f%% mapRad=%.0f%% mapIcon=%.0f%% auto=%d mapType=%s mapRot=%d mapBg=%.0f%% overlap=%d preview=%s)",
         g_settings.enabled ? 1 : 0,
         g_settings.skipIntro ? 1 : 0,
         g_settings.fixSponsorProgress ? 1 : 0,
@@ -467,6 +489,8 @@ bool LoadSettingsFromIni() {
         g_settings.hudMotion[HUD_MOTION_3D],
         g_settings.hudMotion[HUD_MOTION_SPEED_ZOOM],
         g_settings.hudMotionRoll ? 1 : 0,
+        kHudCurveModes[static_cast<size_t>(g_settings.hudCurveMode) % HUD_CURVE_COUNT].iniName,
+        g_settings.hudCurveStrengthPct,
         g_settings.hudLayout.enabled ? 1 : 0,
         g_settings.hudLayout.globalScalePct,
         g_settings.hudLayout.safeZoneWidthPct,
@@ -518,6 +542,24 @@ bool SaveAllHudMotionToIni() {
     }
     const std::wstring path = GetIniFilePath();
     if (!WritePrivateProfileStringW(L"HUD", L"Rotation", cfg.hudMotionRoll ? L"true" : L"false", path.c_str())) {
+        ok = false;
+    }
+    return ok;
+}
+
+bool SaveHudCurveToIni() {
+    bool ok = true;
+    const auto& cfg = GetSettings();
+    const std::wstring path = GetIniFilePath();
+    wchar_t wMode[32]{};
+    const char* modeName = kHudCurveModes[static_cast<size_t>(cfg.hudCurveMode) % HUD_CURVE_COUNT].iniName;
+    MultiByteToWideChar(CP_UTF8, 0, modeName, -1, wMode, 32);
+    if (!WritePrivateProfileStringW(L"HUD", L"HudCurve", wMode, path.c_str())) {
+        ok = false;
+    }
+    wchar_t wStrength[32]{};
+    std::swprintf(wStrength, 32, L"%.0f", SanitizeHudCurveStrengthPct(cfg.hudCurveStrengthPct));
+    if (!WritePrivateProfileStringW(L"HUD", L"HudCurveStrength", wStrength, path.c_str())) {
         ok = false;
     }
     return ok;

@@ -61,6 +61,19 @@ inline constexpr float kHudMotionStep = 5.0f;
 inline constexpr float kHudMotionDefault = 50.0f;
 inline constexpr bool  kHudMotionRollDefault = true;
 
+enum HudCurveMode : uint8_t {
+    HUD_CURVE_OFF       = 0,
+    HUD_CURVE_SPHERICAL = 1,
+    HUD_CURVE_VISOR     = 2,
+    HUD_CURVE_ANGLED    = 3,
+    HUD_CURVE_COUNT     = 4
+};
+
+inline constexpr float kHudCurveStrengthMin = 0.0f;
+inline constexpr float kHudCurveStrengthMax = 100.0f;
+inline constexpr float kHudCurveStrengthStep = 5.0f;
+inline constexpr float kHudCurveStrengthDefault = 50.0f;
+
 inline constexpr std::array<HudMotionSlotInfo, HUD_MOTION_COUNT> kHudMotionSlots = {{
     {"Motion2DHorizontal", "2D Horizontal",  "Horizontal cornering sway of the HUD.", kHudMotionDefault},
     {"Motion2DVertical",   "2D Vertical",    "Vertical bump and braking dip of the HUD.", kHudMotionDefault},
@@ -94,6 +107,13 @@ inline constexpr std::array<HudOptionInfo, HUD_ANCHOR_COUNT> kHudAnchors = {{
     {"BottomLeft",   "Bottom Left"},
     {"BottomCenter", "Bottom Center"},
     {"BottomRight",  "Bottom Right"},
+}};
+
+inline constexpr std::array<HudOptionInfo, HUD_CURVE_COUNT> kHudCurveModes = {{
+    {"Off",       "Off"},
+    {"Spherical", "Spherical"},
+    {"Visor",     "Visor"},
+    {"Angled",    "Angled"},
 }};
 
 enum HudContentAlign : uint8_t {
@@ -501,11 +521,13 @@ struct ModSettings {
     // [CameraFOV] per-camera FOV in degrees (0.0 = vanilla default untouched; otherwise 30..120)
     std::array<float, CAM_COUNT> cameraFovDeg = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
-    // [HUD] HUD motion intensities (0..100, step 5) & roll motion toggle
+    // [HUD] HUD motion intensities (0..100, step 5) & roll motion toggle, plus HUD curve
     std::array<float, HUD_MOTION_COUNT> hudMotion = {
         kHudMotionDefault, kHudMotionDefault, kHudMotionDefault, kHudMotionDefault
     };
     bool hudMotionRoll = kHudMotionRollDefault;
+    HudCurveMode hudCurveMode = HUD_CURVE_OFF;
+    float hudCurveStrengthPct = kHudCurveStrengthDefault;
 
     // [HUDLayout] customizable HUD element anchors, positions, and scales
     HudLayoutSettings hudLayout{};
@@ -518,6 +540,7 @@ bool LoadSettingsFromIni();
 bool SaveCameraFovToIni(int slot, float deg);
 bool SaveAllCameraFovsToIni();
 bool SaveAllHudMotionToIni();
+bool SaveHudCurveToIni();
 bool SaveHudLayoutToIni();
 bool SaveSkipIntroToIni(bool skipIntro);
 

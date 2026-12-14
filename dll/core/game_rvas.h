@@ -340,4 +340,14 @@ inline constexpr uintptr_t kRvaSrSponsorBtnSelectGuard    = 0x01A78B90;
 inline constexpr uintptr_t kRvaSrSponsorTileSelectVTable  = 0x01A78C10; // [capture[0] + 0x18] = PlayerSponsorsScreen*
 inline constexpr uintptr_t kRvaSrSponsorTileSelectGuard   = 0x01A78C30;
 
+// ----------------------------------------------------------------------------
+// NeCMUIRenderer / HUD Curve (.udata / .rdata)
+// ----------------------------------------------------------------------------
+inline constexpr uintptr_t kRvaNullElementRender          = 0x008C9CA0; // NullElement::Render(elem, renderer)
+inline constexpr uintptr_t kRvaNullElementVTable          = 0x01556FF8; // 7 slots [0..6], [1] dtor 0x8C3550, [4] Render 0x8C9CA0
+inline constexpr uintptr_t kRvaNeCmuiRendererVTable       = 0x01839488; // 26 slots [0..25], [1] Flush 0xD61200, [16] Clear 0xD40D80, [17..19] Submit 0xD40D10
+inline constexpr uintptr_t kRvaNeCmuiFxaaRendererVTable   = 0x01839560; // 26 slots [0..25]
+inline constexpr uintptr_t kRvaNeCmuiOffscreenRendererVTable = 0x01839850; // 26 slots [0..25]
+inline constexpr uintptr_t kRvaNeCmuiGeneratorVTable      = 0x018396E8; // 8 slots [0..7], [1] dtor 0xD3EB50, [2] Generate 0xD5E780
+
 } // namespace glmod

@@ -16,7 +16,6 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
-#include <thread>
 #include <unordered_map>
 
 namespace glmod {
@@ -44,7 +43,7 @@ struct VanillaFovTriple {
 };
 
 std::atomic<bool> g_stopFlag{false};
-std::thread g_workerThread;
+HANDLE g_workerThread = nullptr;
 HMODULE g_selfModule = nullptr;
 
 std::mutex g_camCacheMutex;
@@ -263,6 +262,11 @@ void WorkerLoop(uintptr_t exeBase) {
     ShutdownLogger();
 }
 
+DWORD WINAPI WorkerThreadProc(LPVOID param) {
+    WorkerLoop(reinterpret_cast<uintptr_t>(param));
+    return 0;
+}
+
 } // namespace
 
 void NotifyCameraFovChanged(int slot, float newDeg) {
@@ -305,15 +309,17 @@ void StartModWorker(HMODULE selfModule) {
         InstallMainMenuOptionsListHooks(exeBase);
         InstallHudMotionHooks(exeBase);
 
-        g_workerThread = std::thread(WorkerLoop, exeBase);
+        g_workerThread = CreateThread(nullptr, 0, WorkerThreadProc, reinterpret_cast<LPVOID>(exeBase), 0, nullptr);
     });
 }
 
 void StopModWorker() {
     ShutdownSliderTextInput();
     g_stopFlag.store(true, std::memory_order_relaxed);
-    if (g_workerThread.joinable()) {
-        g_workerThread.join();
+    if (g_workerThread != nullptr) {
+        WaitForSingleObject(g_workerThread, 3000);
+        CloseHandle(g_workerThread);
+        g_workerThread = nullptr;
     }
 }
 

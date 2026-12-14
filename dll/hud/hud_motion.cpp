@@ -1,4 +1,5 @@
 #include "hud/hud_motion.h"
+#include "hud/hud_curve.h"
 #include "hud/hud_layout.h"
 #include "config/settings.h"
 #include "core/game_rvas.h"
@@ -833,10 +834,15 @@ void Hook_HudScreenUpdate(void* screen, float dt) {
         }
     }
     if (inst) {
-        if (IsHudLayoutRuntimeActive() && !inst->targetCached) {
+        if ((IsHudLayoutRuntimeActive() || GetSettings().hudCurveMode != HUD_CURVE_OFF) && !inst->targetCached) {
             TryCacheHudTarget(*inst);
         }
         if (inst->visCtrl) {
+            void* detachedPtrs[kMaxDetachedChildren]{};
+            for (size_t i = 0; i < inst->detachedCount; ++i) {
+                detachedPtrs[i] = inst->detached[i].elem;
+            }
+            AttachHudCurveForScreen(screen, inst->visCtrl, detachedPtrs, inst->detachedCount);
             UpdateHudLayoutForScreen(screen, inst->visCtrl, kHudFactories[inst->factoryIdx].name);
         }
         UpdateHudMotionForInstance(*inst, dt);
@@ -847,6 +853,7 @@ void* Hook_HudScreenDtor(void* screen, uint32_t flags) {
     ActiveHudInstance* inst = FindActiveHud(screen);
     void* origVt = nullptr;
     if (inst) {
+        DetachHudCurveForScreen(screen);
         OnHudScreenDestroyedForLayout(screen);
         RestoreToBaseline(*inst, true);
         origVt = inst->origVtable;
@@ -982,6 +989,7 @@ bool InstallHudMotionHooks(uintptr_t exeBase) {
     g_exeBase = exeBase;
 
     SyncHudMotionAtomicsFromSettings();
+    InitHudCurve(exeBase);
     InitHudLayout(exeBase);
     InstallAllHudFactoryHooksImpl(exeBase, std::make_index_sequence<kHudFactories.size()>{});
 

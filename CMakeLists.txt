@@ -45,6 +45,7 @@ set(GL_MOD_SOURCES
 
     # HUD motion & customizable layout
     dll/hud/hud_motion.cpp
+    dll/hud/hud_curve.cpp
     dll/hud/hud_element_align.cpp
     dll/hud/minimap_circle.cpp
     dll/hud/minimap_behavior.cpp
