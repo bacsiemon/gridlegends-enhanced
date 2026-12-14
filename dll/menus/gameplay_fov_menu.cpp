@@ -7,6 +7,7 @@
 #include "hud/hud_layout_preview.h"
 #include "hud/hud_motion.h"
 #include "hud/hud_curve.h"
+#include "fixes/unfocused_pause.h"
 #include "core/game_rvas.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -179,6 +180,7 @@ enum HudLayoutComboKind : uint64_t {
     HUD_LAYOUT_COMBO_MINIMAP_TYPE = 10,
     HUD_LAYOUT_COMBO_MINIMAP_AUTO_ROTATE = 11,
     HUD_LAYOUT_COMBO_CURVE_MODE = 12,
+    HUD_LAYOUT_COMBO_PAUSE_WHILE_UNFOCUSED = 13,
 };
 
 enum HudLayoutSliderKind : uint64_t {
@@ -211,6 +213,8 @@ struct GameplayMenuState {
     std::vector<void*> gameplayRows;
     std::vector<void*> gameplayWidgets;
     void* fovSubmenuBtn = nullptr;
+    void* pauseWhileUnfocusedToggle = nullptr;
+    bool savedPauseWhileUnfocused = true;
     void* fovBackBtn = nullptr;
     std::vector<void*> fovSubmenuRows;
     std::vector<void*> fovSubmenuWidgets;
@@ -300,6 +304,8 @@ struct GameplayMenuState {
         gameplayRows.clear();
         gameplayWidgets.clear();
         fovSubmenuBtn = nullptr;
+        pauseWhileUnfocusedToggle = nullptr;
+        savedPauseWhileUnfocused = true;
         fovBackBtn = nullptr;
         fovSubmenuRows.clear();
         fovSubmenuWidgets.clear();
@@ -387,6 +393,7 @@ CmuiFuncVtable g_fovFormatterVtable{};
 CmuiFuncVtable g_hudPosFormatterVtable{};
 CmuiFuncVtable g_hudScaleFormatterVtable{};
 CmuiFuncVtable g_gameplayRowSpyVtable{};
+CmuiFuncVtable g_pauseUnfocusedFactoryVtable{};
 CmuiFuncVtable g_fovSubmenuBtnFactoryVtable{};
 CmuiFuncVtable g_backBtnFactoryVtable{};
 CmuiFuncVtable g_camSliderFactoryVtable{};
@@ -900,6 +907,7 @@ void SnapshotSavedFovs() {
     g_ui.savedHudCurveMode = cfg.hudCurveMode;
     g_ui.savedHudCurveStrengthPct = cfg.hudCurveStrengthPct;
     g_ui.savedHudLayout = cfg.hudLayout;
+    g_ui.savedPauseWhileUnfocused = cfg.pauseWhileUnfocused;
 }
 
 bool HudElementLayoutDiffers(const HudElementLayout& a, const HudElementLayout& b) {
@@ -1260,6 +1268,13 @@ void UpdateHudMotionRollDot(bool curVal) {
         g_ui.hudMotionRollToggle, changed ? 1 : 0);
 }
 
+void UpdatePauseWhileUnfocusedDot(bool curVal) {
+    if (!g_ui.pauseWhileUnfocusedToggle || g_exeBase == 0) return;
+    bool changed = (curVal != g_ui.savedPauseWhileUnfocused);
+    reinterpret_cast<FnUiSetBool>(g_exeBase + kRvaSetChangedOptionVis)(
+        g_ui.pauseWhileUnfocusedToggle, changed ? 1 : 0);
+}
+
 void SyncSlidersFromSettings() {
     auto fnSetVal = reinterpret_cast<FnSetSliderValue>(g_exeBase + kRvaSetSliderValue);
     auto fnSetToggle = reinterpret_cast<FnSetToggleValue>(g_exeBase + kRvaSetToggleValue);
@@ -1286,6 +1301,13 @@ void SyncSlidersFromSettings() {
         fnSetToggle(g_ui.hudMotionRollToggle, cfg.hudMotionRoll ? 1 : 0);
         g_ui.suppressToggleCb = false;
         UpdateHudMotionRollDot(cfg.hudMotionRoll);
+    }
+
+    if (g_ui.pauseWhileUnfocusedToggle != nullptr) {
+        g_ui.suppressLayoutCb = true;
+        fnSetToggle(g_ui.pauseWhileUnfocusedToggle, cfg.pauseWhileUnfocused ? 1 : 0);
+        g_ui.suppressLayoutCb = false;
+        UpdatePauseWhileUnfocusedDot(cfg.pauseWhileUnfocused);
     }
 
     SyncHudLayoutControlsFromSettings(ShouldShowHudLayoutPreview(g_ui.currentScreen));
@@ -1318,6 +1340,9 @@ bool HasCustomUnsavedChanges() {
         return true;
     }
     if (cfg.hudMotionRoll != g_ui.savedHudMotionRoll) {
+        return true;
+    }
+    if (cfg.pauseWhileUnfocused != g_ui.savedPauseWhileUnfocused) {
         return true;
     }
     for (int i = 0; i < HUD_MOTION_COUNT; ++i) {
@@ -2105,6 +2130,42 @@ void* CreateNativeComboU8Row(void* screen, void* panel, const char* elemPath, vo
     return widget;
 }
 
+void* Hook_PauseWhileUnfocusedFactoryInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
+    void* screen = capture ? reinterpret_cast<void*>(reinterpret_cast<uint64_t*>(capture)[0]) : g_ui.currentScreen;
+    void* panel = pPanel ? *pPanel : nullptr;
+    const char* elemPath = pElemPath ? *pElemPath : "";
+    void* rowElem = pRowElem ? *pRowElem : nullptr;
+    if (rowElem) {
+        g_ui.gameplayRows.push_back(rowElem);
+    }
+
+    static constexpr const char* kOffOn[2] = { "Off", "On" };
+    const bool initVal = GetSettings().pauseWhileUnfocused;
+    void* widget = CreateNativeComboU8Row(
+        screen,
+        panel,
+        elemPath,
+        rowElem,
+        "Pause While Unfocused",
+        kOffOn,
+        2,
+        initVal ? 1u : 0u,
+        HUD_LAYOUT_COMBO_PAUSE_WHILE_UNFOCUSED,
+        "Automatically pause the race when the game window loses focus.");
+    if (widget) {
+        g_ui.pauseWhileUnfocusedToggle = widget;
+        UpdatePauseWhileUnfocusedDot(initVal);
+        g_ui.gameplayWidgets.push_back(widget);
+    }
+    ++g_ui.invokedGameplayCount;
+    if (g_ui.expectedGameplayCount > 0 && g_ui.invokedGameplayCount >= g_ui.expectedGameplayCount && !g_ui.gameplayWidgets.empty()) {
+        BindCustomNavWrap(g_ui.gameplayWidgets.back(), NavWrapMode::GameplayBottomDown);
+    }
+    LogInfo("[Menu] Created 'Pause While Unfocused' toggle in Options -> Gameplay (init=%s)",
+            initVal ? "ON" : "OFF");
+    return widget;
+}
+
 void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
     if (g_ui.suppressLayoutCb || !capture || !newValPtr) return;
     auto kind = static_cast<HudLayoutComboKind>(*reinterpret_cast<const uint64_t*>(capture));
@@ -2285,6 +2346,17 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         SyncHudLayoutControlsFromSettings(false, -1, HUD_EDIT_AXIS_BOTH);
         RefreshApplyButtonVisibility(g_ui.currentScreen);
         LogInfo("[Menu] HUD Curve -> %s", kHudCurveModes[val].label);
+        break;
+    }
+    case HUD_LAYOUT_COMBO_PAUSE_WHILE_UNFOCUSED: {
+        bool v = (val != 0);
+        auto& cfg = GetSettings();
+        if (cfg.pauseWhileUnfocused == v) return;
+        cfg.pauseWhileUnfocused = v;
+        NotifyPauseWhileUnfocusedChanged(v);
+        UpdatePauseWhileUnfocusedDot(v);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] Pause While Unfocused -> %s", v ? "ON" : "OFF");
         break;
     }
     }
@@ -2961,7 +3033,7 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
             tabCount, rowCount, fovRowIdx);
 
     g_ui.Reset(screen);
-    g_ui.expectedGameplayCount = rowCount;
+    g_ui.expectedGameplayCount = rowCount + 1;
     SnapshotSavedFovs();
     ResetOptionsComboUiForScreen(screen);
     ResetHudLayoutPreviewForScreen(screen);
@@ -2980,8 +3052,13 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
         }
     }
 
-    // 2. Append "< Back (Gameplay)" + 7 per-camera FOV sliders via engine's AddSmartScreenWidget
+    // 2. Append "Pause While Unfocused" toggle to Tab 0, followed by "< Back (Gameplay)" + 7 per-camera FOV sliders
     auto fnAddWidget = reinterpret_cast<FnAddSmartScreenWidget>(g_exeBase + kRvaAddSmartScreenWidget);
+
+    CmuiFunc pauseUnfocusedFn{};
+    pauseUnfocusedFn.vtable = &g_pauseUnfocusedFactoryVtable;
+    pauseUnfocusedFn.capture[0] = reinterpret_cast<uint64_t>(screen);
+    fnAddWidget(cfg, kTabIdxGameplay, kWidgetTypeCombo, &pauseUnfocusedFn);
 
     CmuiFunc backFn{};
     backFn.vtable = &g_backBtnFactoryVtable;
@@ -3284,6 +3361,8 @@ void Hook_OnBack(void* capture) {
     if (!HasVanillaUnsavedChanges(screen)) {
         RevertUnsavedHudMotionChanges();
         RevertUnsavedHudLayoutChanges();
+        GetSettings().pauseWhileUnfocused = g_ui.savedPauseWhileUnfocused;
+        NotifyPauseWhileUnfocusedChanged(GetSettings().pauseWhileUnfocused);
     }
     auto fnOrigBack = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnBack);
     fnOrigBack(capture);
@@ -3295,6 +3374,7 @@ void Hook_OnApply(void* capture) {
     SaveAllHudMotionToIni();
     SaveHudCurveToIni();
     SaveHudLayoutToIni();
+    SavePauseWhileUnfocusedToIni(GetSettings().pauseWhileUnfocused);
     SnapshotSavedFovs();
     SyncSlidersFromSettings();
     LogInfo("[Menu] Applied and saved Camera FOV, HUD Motion & HUD Layout settings to INI.");
@@ -3315,6 +3395,9 @@ void Hook_OnRestoreDefaults(void* capture) {
     GetSettings().hudLayout.ResetToDefaults();
     NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
     SaveHudLayoutToIni();
+    GetSettings().pauseWhileUnfocused = true;
+    NotifyPauseWhileUnfocusedChanged(true);
+    SavePauseWhileUnfocusedToIni(true);
     SnapshotSavedFovs();
     SyncSlidersFromSettings();
     auto fnOrigRestore = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnRestoreDefaults);
@@ -3382,6 +3465,12 @@ bool InstallGameplayFovMenuHooks(uintptr_t exeBase) {
         reinterpret_cast<void*>(&CopyCapture2),
         reinterpret_cast<void*>(&CopyCapture2),
         reinterpret_cast<void*>(&NoopDestroy)
+    };
+    g_pauseUnfocusedFactoryVtable = {
+        reinterpret_cast<void*>(&Hook_PauseWhileUnfocusedFactoryInvoke),
+        origCopyQword,
+        origCopyQword,
+        origNoop
     };
     g_fovSubmenuBtnFactoryVtable = {
         reinterpret_cast<void*>(&Hook_FovSubmenuBtnFactoryInvoke),

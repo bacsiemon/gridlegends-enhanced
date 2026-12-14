@@ -42,6 +42,7 @@ set(GL_MOD_SOURCES
 
     # Gameplay bug fixes
     dll/fixes/sponsor_progress_fix.cpp
+    dll/fixes/unfocused_pause.cpp
 
     # HUD motion & customizable layout
     dll/hud/hud_motion.cpp

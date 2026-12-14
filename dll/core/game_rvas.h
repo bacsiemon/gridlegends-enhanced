@@ -350,4 +350,19 @@ inline constexpr uintptr_t kRvaNeCmuiFxaaRendererVTable   = 0x01839560; // 26 sl
 inline constexpr uintptr_t kRvaNeCmuiOffscreenRendererVTable = 0x01839850; // 26 slots [0..25]
 inline constexpr uintptr_t kRvaNeCmuiGeneratorVTable      = 0x018396E8; // 8 slots [0..7], [1] dtor 0xD3EB50, [2] Generate 0xD5E780
 
+// ----------------------------------------------------------------------------
+// System Events / Unfocused Auto-Pause (.udata / .rdata)
+// ----------------------------------------------------------------------------
+inline constexpr uintptr_t kRvaGameServicesOnEvent7       = 0x0056D9D0;
+inline constexpr uintptr_t kRvaGameServicesOnEvent8       = 0x0056DD30;
+inline constexpr uintptr_t kRvaGameServicesOnEvent11      = 0x0056DD90; // WindowFocusChanged (Denuvo VM, flag=0 lost / 1 gained)
+inline constexpr uintptr_t kRvaRaceFlowOnEvent7           = 0x0066BBC0;
+inline constexpr uintptr_t kRvaRaceFlowOnFocusLost        = 0x0066BBF0;
+inline constexpr uintptr_t kRvaEvent7PreNotify            = 0x00A565D0;
+inline constexpr uintptr_t kRvaRenderProxyCtor            = 0x00A6CEC0;
+inline constexpr uintptr_t kRvaRenderProxyDtor            = 0x00A722E0;
+inline constexpr uintptr_t kRvaRenderProxySetFlag         = 0x00AA2080;
+inline constexpr uintptr_t kRvaEventMgrVTable             = 0x0155F8A8;
+inline constexpr uintptr_t kRvaThreadSafeEventMgrVTable   = 0x0155F8F0;
+
 } // namespace glmod

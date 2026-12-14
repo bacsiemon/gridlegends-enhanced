@@ -280,6 +280,7 @@ bool WriteDefaultIniIfMissing() {
         "[General]\n"
         "Enabled = true\n"
         "SkipIntro = false\n"
+        "PauseWhileUnfocused = true\n"
         "FixSponsorProgress = true\n"
         "KeepSponsorProgressOnSwitch = true\n"
         "LogVerbose = true\n"
@@ -386,6 +387,7 @@ bool LoadSettingsFromIni() {
         if (section == "General") {
             if (key == "Enabled") parsed.enabled = ParseBool(val, parsed.enabled);
             else if (key == "SkipIntro") parsed.skipIntro = ParseBool(val, parsed.skipIntro);
+            else if (key == "PauseWhileUnfocused") parsed.pauseWhileUnfocused = ParseBool(val, parsed.pauseWhileUnfocused);
             else if (key == "FixSponsorProgress") parsed.fixSponsorProgress = ParseBool(val, parsed.fixSponsorProgress);
             else if (key == "KeepSponsorProgressOnSwitch") parsed.keepSponsorProgressOnSwitch = ParseBool(val, parsed.keepSponsorProgressOnSwitch);
             else if (key == "LogVerbose") parsed.logVerbose = ParseBool(val, parsed.logVerbose);
@@ -472,9 +474,10 @@ bool LoadSettingsFromIni() {
     parsed.pollIntervalMs = std::clamp(parsed.pollIntervalMs, 1, 100);
     g_settings = parsed;
     LogInfo(
-        "Loaded settings: enabled=%d skipIntro=%d fixSponsorProgress=%d keepSponsorProgressOnSwitch=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f Roll=%d Curve=%s@%.0f%%) | HUDLayout(en=%d scale=%.0f%% safe=%.0f%%x%.0f%% mapRad=%.0f%% mapIcon=%.0f%% auto=%d mapType=%s mapRot=%d mapBg=%.0f%% overlap=%d preview=%s)",
+        "Loaded settings: enabled=%d skipIntro=%d pauseWhileUnfocused=%d fixSponsorProgress=%d keepSponsorProgressOnSwitch=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f Roll=%d Curve=%s@%.0f%%) | HUDLayout(en=%d scale=%.0f%% safe=%.0f%%x%.0f%% mapRad=%.0f%% mapIcon=%.0f%% auto=%d mapType=%s mapRot=%d mapBg=%.0f%% overlap=%d preview=%s)",
         g_settings.enabled ? 1 : 0,
         g_settings.skipIntro ? 1 : 0,
+        g_settings.pauseWhileUnfocused ? 1 : 0,
         g_settings.fixSponsorProgress ? 1 : 0,
         g_settings.keepSponsorProgressOnSwitch ? 1 : 0,
         g_settings.cameraFovDeg[CAM_BUMPER],
@@ -646,6 +649,11 @@ bool SaveHudLayoutToIni() {
 bool SaveSkipIntroToIni(bool skipIntro) {
     const std::wstring path = GetIniFilePath();
     return WritePrivateProfileStringW(L"General", L"SkipIntro", skipIntro ? L"true" : L"false", path.c_str()) != 0;
+}
+
+bool SavePauseWhileUnfocusedToIni(bool pauseWhileUnfocused) {
+    const std::wstring path = GetIniFilePath();
+    return WritePrivateProfileStringW(L"General", L"PauseWhileUnfocused", pauseWhileUnfocused ? L"true" : L"false", path.c_str()) != 0;
 }
 
 } // namespace glmod
