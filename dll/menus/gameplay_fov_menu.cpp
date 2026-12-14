@@ -30,6 +30,22 @@ constexpr uintptr_t kOffScreenScrollbars       = 0x270;      // Scrollbar** inde
 constexpr uintptr_t kOffTabMgrActiveTab        = 0x2D0;
 constexpr uintptr_t kOffScreenFullOsdCombo     = 0x978;      // Vanilla OSD "Full" master combo (lng_options_osd_full)
 constexpr uintptr_t kOffScreenApplyPrompt      = 0x1140;     // Vanilla bottom-bar "Apply" prompt widget
+constexpr uintptr_t kOffScreenResult           = 0x290;      // int32_t screen result (0 = Back/Close)
+constexpr uintptr_t kOffScreenFlags            = 0x298;      // uint32_t pending flags (bit 2 = 0x4 Apply)
+constexpr uintptr_t kOffScreenOpenCount        = 0x1D0;      // int32_t open/busy counter
+constexpr uintptr_t kOffScreenRootHolder       = 0x288;      // parent root owner passed to GetRootElement
+constexpr uintptr_t kOffScreenDialog0          = 0x2C8;      // Active modal dialog handle 0
+constexpr uintptr_t kOffScreenDialog1          = 0x2F0;      // Active modal dialog handle 1
+constexpr uintptr_t kOffScreenDialog2          = 0x318;      // Active modal dialog handle 2
+constexpr uintptr_t kOffScreenTabDiffDialogSlot = 0x338;     // Tab-switch difficulty prompt callback slot
+constexpr uintptr_t kOffScreenDialog3          = 0x340;      // Active modal dialog handle 3 (tab-switch difficulty prompt)
+constexpr uintptr_t kOffScreenDialog4          = 0x368;      // Active modal dialog handle 4 (apply difficulty prompt 2)
+constexpr uintptr_t kOffScreenFlagDf2          = 0xDF2;      // uint8_t frontend/context flag checked before difficulty restart dialog
+constexpr uintptr_t kOffScreenFlagDf4          = 0xDF4;      // uint8_t frontend/context flag checked before difficulty restart dialog
+
+constexpr size_t    kGameplayVtableSlots       = 44;         // OptionsGameplayScreen primary vtable [0..43]
+constexpr size_t    kVtableSlotScreenDtor      = 1;
+constexpr size_t    kVtableSlotScreenCanSwitch = 38;
 
 // SliderExtendedControl child sub-control offsets (each is a BaseControl/TrackBar with vtable[18] == kRvaSetHoverCallback)
 constexpr uintptr_t kOffSliderPrevArrow        = 0x188;
@@ -59,6 +75,21 @@ struct CmuiFunc {
     uint64_t capture[8];
 };
 static_assert(sizeof(CmuiFunc) == 0x48, "CmuiFunc must be 0x48 bytes");
+
+struct AnimDispatchCtx {
+    CmuiFunc callback;
+    float delay;
+    uint32_t param1;
+    uint8_t flags;
+    uint8_t pad51[7];
+    uint32_t param2;
+    uint32_t pad5C;
+};
+static_assert(sizeof(AnimDispatchCtx) == 0x60, "AnimDispatchCtx must be 0x60 bytes");
+static_assert(offsetof(AnimDispatchCtx, delay) == 0x48, "AnimDispatchCtx::delay offset mismatch");
+static_assert(offsetof(AnimDispatchCtx, param1) == 0x4C, "AnimDispatchCtx::param1 offset mismatch");
+static_assert(offsetof(AnimDispatchCtx, flags) == 0x50, "AnimDispatchCtx::flags offset mismatch");
+static_assert(offsetof(AnimDispatchCtx, param2) == 0x58, "AnimDispatchCtx::param2 offset mismatch");
 
 struct SliderDesc {
     float minVal;
@@ -181,6 +212,7 @@ enum HudLayoutComboKind : uint64_t {
     HUD_LAYOUT_COMBO_MINIMAP_AUTO_ROTATE = 11,
     HUD_LAYOUT_COMBO_CURVE_MODE = 12,
     HUD_LAYOUT_COMBO_PAUSE_WHILE_UNFOCUSED = 13,
+    HUD_LAYOUT_COMBO_AUTOSAVE_SETTINGS = 14,
 };
 
 enum HudLayoutSliderKind : uint64_t {
@@ -215,6 +247,8 @@ struct GameplayMenuState {
     void* fovSubmenuBtn = nullptr;
     void* pauseWhileUnfocusedToggle = nullptr;
     bool savedPauseWhileUnfocused = true;
+    void* autosaveSettingsToggle = nullptr;
+    bool savedAutosaveSettings = false;
     void* fovBackBtn = nullptr;
     std::vector<void*> fovSubmenuRows;
     std::vector<void*> fovSubmenuWidgets;
@@ -306,6 +340,8 @@ struct GameplayMenuState {
         fovSubmenuBtn = nullptr;
         pauseWhileUnfocusedToggle = nullptr;
         savedPauseWhileUnfocused = true;
+        autosaveSettingsToggle = nullptr;
+        savedAutosaveSettings = false;
         fovBackBtn = nullptr;
         fovSubmenuRows.clear();
         fovSubmenuWidgets.clear();
@@ -394,6 +430,7 @@ CmuiFuncVtable g_hudPosFormatterVtable{};
 CmuiFuncVtable g_hudScaleFormatterVtable{};
 CmuiFuncVtable g_gameplayRowSpyVtable{};
 CmuiFuncVtable g_pauseUnfocusedFactoryVtable{};
+CmuiFuncVtable g_autosaveSettingsFactoryVtable{};
 CmuiFuncVtable g_fovSubmenuBtnFactoryVtable{};
 CmuiFuncVtable g_backBtnFactoryVtable{};
 CmuiFuncVtable g_camSliderFactoryVtable{};
@@ -448,6 +485,26 @@ bool SafeReadPtr(uintptr_t addr, void** outVal) {
     }
 }
 
+bool SafeWritePtr(uintptr_t addr, void* val) {
+    if (!addr) return false;
+    __try {
+        *reinterpret_cast<void**>(addr) = val;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool SafeCloneVtable(void* srcVt, void** dst, size_t count) {
+    if (!srcVt || !dst || count == 0) return false;
+    for (size_t i = 0; i < count; ++i) {
+        if (!SafeReadPtr(reinterpret_cast<uintptr_t>(srcVt) + i * sizeof(void*), &dst[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool SafeReadI32(uintptr_t addr, int32_t* outVal) {
     if (!addr || !outVal) return false;
     __try {
@@ -455,6 +512,48 @@ bool SafeReadI32(uintptr_t addr, int32_t* outVal) {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *outVal = 0;
+        return false;
+    }
+}
+
+bool SafeReadU8(uintptr_t addr, uint8_t* outVal) {
+    if (!addr || !outVal) return false;
+    __try {
+        *outVal = *reinterpret_cast<const uint8_t*>(addr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *outVal = 0;
+        return false;
+    }
+}
+
+bool SafeReadU32(uintptr_t addr, uint32_t* outVal) {
+    if (!addr || !outVal) return false;
+    __try {
+        *outVal = *reinterpret_cast<const uint32_t*>(addr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *outVal = 0;
+        return false;
+    }
+}
+
+bool SafeWriteU32(uintptr_t addr, uint32_t val) {
+    if (!addr) return false;
+    __try {
+        *reinterpret_cast<uint32_t*>(addr) = val;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool SafeWriteI32(uintptr_t addr, int32_t val) {
+    if (!addr) return false;
+    __try {
+        *reinterpret_cast<int32_t*>(addr) = val;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
@@ -908,6 +1007,7 @@ void SnapshotSavedFovs() {
     g_ui.savedHudCurveStrengthPct = cfg.hudCurveStrengthPct;
     g_ui.savedHudLayout = cfg.hudLayout;
     g_ui.savedPauseWhileUnfocused = cfg.pauseWhileUnfocused;
+    g_ui.savedAutosaveSettings = cfg.autosaveSettings;
 }
 
 bool HudElementLayoutDiffers(const HudElementLayout& a, const HudElementLayout& b) {
@@ -1275,6 +1375,13 @@ void UpdatePauseWhileUnfocusedDot(bool curVal) {
         g_ui.pauseWhileUnfocusedToggle, changed ? 1 : 0);
 }
 
+void UpdateAutosaveSettingsDot(bool curVal) {
+    if (!g_ui.autosaveSettingsToggle || g_exeBase == 0) return;
+    bool changed = (curVal != g_ui.savedAutosaveSettings);
+    reinterpret_cast<FnUiSetBool>(g_exeBase + kRvaSetChangedOptionVis)(
+        g_ui.autosaveSettingsToggle, changed ? 1 : 0);
+}
+
 void SyncSlidersFromSettings() {
     auto fnSetVal = reinterpret_cast<FnSetSliderValue>(g_exeBase + kRvaSetSliderValue);
     auto fnSetToggle = reinterpret_cast<FnSetToggleValue>(g_exeBase + kRvaSetToggleValue);
@@ -1310,6 +1417,13 @@ void SyncSlidersFromSettings() {
         UpdatePauseWhileUnfocusedDot(cfg.pauseWhileUnfocused);
     }
 
+    if (g_ui.autosaveSettingsToggle != nullptr) {
+        g_ui.suppressLayoutCb = true;
+        fnSetToggle(g_ui.autosaveSettingsToggle, cfg.autosaveSettings ? 1 : 0);
+        g_ui.suppressLayoutCb = false;
+        UpdateAutosaveSettingsDot(cfg.autosaveSettings);
+    }
+
     SyncHudLayoutControlsFromSettings(ShouldShowHudLayoutPreview(g_ui.currentScreen));
 }
 
@@ -1343,6 +1457,9 @@ bool HasCustomUnsavedChanges() {
         return true;
     }
     if (cfg.pauseWhileUnfocused != g_ui.savedPauseWhileUnfocused) {
+        return true;
+    }
+    if (cfg.autosaveSettings != g_ui.savedAutosaveSettings) {
         return true;
     }
     for (int i = 0; i < HUD_MOTION_COUNT; ++i) {
@@ -2118,6 +2235,7 @@ void* CreateNativeComboU8Row(void* screen, void* panel, const char* elemPath, vo
     g_ui.suppressLayoutCb = true;
     fnSetToggle(widget, initialValue);
     g_ui.suppressLayoutCb = false;
+    reinterpret_cast<FnUiSetBool>(g_exeBase + kRvaSetChangedOptionVis)(widget, 0);
 
     // Upgrade via OptionsComboUi: 2 options -> native Toggle Switch, 3+ options -> native Floating Dropdown
     if (rowElem) {
@@ -2162,6 +2280,42 @@ void* Hook_PauseWhileUnfocusedFactoryInvoke(void* capture, void** pPanel, const 
         BindCustomNavWrap(g_ui.gameplayWidgets.back(), NavWrapMode::GameplayBottomDown);
     }
     LogInfo("[Menu] Created 'Pause While Unfocused' toggle in Options -> Gameplay (init=%s)",
+            initVal ? "ON" : "OFF");
+    return widget;
+}
+
+void* Hook_AutosaveSettingsFactoryInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
+    void* screen = capture ? reinterpret_cast<void*>(reinterpret_cast<uint64_t*>(capture)[0]) : g_ui.currentScreen;
+    void* panel = pPanel ? *pPanel : nullptr;
+    const char* elemPath = pElemPath ? *pElemPath : "";
+    void* rowElem = pRowElem ? *pRowElem : nullptr;
+    if (rowElem) {
+        g_ui.gameplayRows.push_back(rowElem);
+    }
+
+    static constexpr const char* kOffOn[2] = { "Off", "On" };
+    const bool initVal = GetSettings().autosaveSettings;
+    void* widget = CreateNativeComboU8Row(
+        screen,
+        panel,
+        elemPath,
+        rowElem,
+        "Autosave Settings",
+        kOffOn,
+        2,
+        initVal ? 1u : 0u,
+        HUD_LAYOUT_COMBO_AUTOSAVE_SETTINGS,
+        "Automatically apply and save non-graphics settings (Gameplay, Audio, Controls) when exiting without confirmation.");
+    if (widget) {
+        g_ui.autosaveSettingsToggle = widget;
+        UpdateAutosaveSettingsDot(initVal);
+        g_ui.gameplayWidgets.push_back(widget);
+    }
+    ++g_ui.invokedGameplayCount;
+    if (g_ui.expectedGameplayCount > 0 && g_ui.invokedGameplayCount >= g_ui.expectedGameplayCount && !g_ui.gameplayWidgets.empty()) {
+        BindCustomNavWrap(g_ui.gameplayWidgets.back(), NavWrapMode::GameplayBottomDown);
+    }
+    LogInfo("[Menu] Created 'Autosave Settings' toggle in Options -> Gameplay (init=%s)",
             initVal ? "ON" : "OFF");
     return widget;
 }
@@ -2357,6 +2511,16 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         UpdatePauseWhileUnfocusedDot(v);
         RefreshApplyButtonVisibility(g_ui.currentScreen);
         LogInfo("[Menu] Pause While Unfocused -> %s", v ? "ON" : "OFF");
+        break;
+    }
+    case HUD_LAYOUT_COMBO_AUTOSAVE_SETTINGS: {
+        bool v = (val != 0);
+        auto& cfg = GetSettings();
+        if (cfg.autosaveSettings == v) return;
+        cfg.autosaveSettings = v;
+        UpdateAutosaveSettingsDot(v);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] Autosave Settings -> %s", v ? "ON" : "OFF");
         break;
     }
     }
@@ -2953,6 +3117,7 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
     g_ui.suppressLayoutCb = true;
     fnSetSliderVal(slider, initVal);
     g_ui.suppressLayoutCb = false;
+    reinterpret_cast<FnUiSetBool>(g_exeBase + kRvaSetChangedOptionVis)(slider, 0);
 
     if (kind == HUD_LAYOUT_SLIDER_CURVE_STRENGTH) {
         g_ui.osdWidgets.push_back(slider);
@@ -2994,6 +3159,8 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
     return slider;
 }
 
+void InstallGameplayVtableHook(void* screen);
+
 void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
     if (!cfg || !screen) return;
     if (!cfg->infoPanelName || std::strcmp(cfg->infoPanelName, "options_info_panel") != 0) {
@@ -3033,7 +3200,8 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
             tabCount, rowCount, fovRowIdx);
 
     g_ui.Reset(screen);
-    g_ui.expectedGameplayCount = rowCount + 1;
+    InstallGameplayVtableHook(screen);
+    g_ui.expectedGameplayCount = rowCount + 2;
     SnapshotSavedFovs();
     ResetOptionsComboUiForScreen(screen);
     ResetHudLayoutPreviewForScreen(screen);
@@ -3052,13 +3220,18 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
         }
     }
 
-    // 2. Append "Pause While Unfocused" toggle to Tab 0, followed by "< Back (Gameplay)" + 7 per-camera FOV sliders
+    // 2. Append "Pause While Unfocused" & "Autosave Settings" toggles to Tab 0, followed by "< Back (Gameplay)" + 7 per-camera FOV sliders
     auto fnAddWidget = reinterpret_cast<FnAddSmartScreenWidget>(g_exeBase + kRvaAddSmartScreenWidget);
 
     CmuiFunc pauseUnfocusedFn{};
     pauseUnfocusedFn.vtable = &g_pauseUnfocusedFactoryVtable;
     pauseUnfocusedFn.capture[0] = reinterpret_cast<uint64_t>(screen);
     fnAddWidget(cfg, kTabIdxGameplay, kWidgetTypeCombo, &pauseUnfocusedFn);
+
+    CmuiFunc autosaveSettingsFn{};
+    autosaveSettingsFn.vtable = &g_autosaveSettingsFactoryVtable;
+    autosaveSettingsFn.capture[0] = reinterpret_cast<uint64_t>(screen);
+    fnAddWidget(cfg, kTabIdxGameplay, kWidgetTypeCombo, &autosaveSettingsFn);
 
     CmuiFunc backFn{};
     backFn.vtable = &g_backBtnFactoryVtable;
@@ -3339,6 +3512,132 @@ void Hook_InfoPanelCopy(void* dstCapture, const void* srcCapture) {
     InjectGameplayFovSubmenuIntoConfig(cfg, screen);
 }
 
+void DispatchNavBackAnim(void* screen) {
+    if (!screen || g_exeBase == 0) return;
+    auto fnGetRoot = reinterpret_cast<FnGetRootElement>(g_exeBase + kRvaGetRootElement);
+    void* rootElem = nullptr;
+    fnGetRoot(screen, &rootElem);
+    if (!rootElem) return;
+
+    AnimDispatchCtx ctx{};
+    ctx.callback.vtable = reinterpret_cast<CmuiFuncVtable*>(g_exeBase + kRvaSrEmptyCmuiFuncVTable);
+    ctx.delay = 0.0f;
+    ctx.param1 = 1;
+    ctx.flags = 0;
+    ctx.param2 = 2;
+
+    using FnDispatchAnim = void(*)(void* animComp, const char* eventName, AnimDispatchCtx* ctx);
+    reinterpret_cast<FnDispatchAnim>(g_exeBase + kRvaUiDispatchAnimEvent)(
+        reinterpret_cast<uint8_t*>(rootElem) + 0x70, "play_nav_back", &ctx);
+}
+
+bool HasAnyGameplayDialogOpen(void* screen) {
+    if (!screen) return false;
+    uintptr_t base = reinterpret_cast<uintptr_t>(screen);
+    void* d0 = nullptr;
+    void* d1 = nullptr;
+    void* d2 = nullptr;
+    void* d3 = nullptr;
+    void* d4 = nullptr;
+    SafeReadPtr(base + kOffScreenDialog0, &d0);
+    SafeReadPtr(base + kOffScreenDialog1, &d1);
+    SafeReadPtr(base + kOffScreenDialog2, &d2);
+    SafeReadPtr(base + kOffScreenDialog3, &d3);
+    SafeReadPtr(base + kOffScreenDialog4, &d4);
+    return (d0 != nullptr) || (d1 != nullptr) || (d2 != nullptr) || (d3 != nullptr) || (d4 != nullptr);
+}
+
+void SaveAllModGameplaySettings() {
+    SaveAllCameraFovsToIni();
+    SaveAllHudMotionToIni();
+    SaveHudCurveToIni();
+    SaveHudLayoutToIni();
+    SavePauseWhileUnfocusedToIni(GetSettings().pauseWhileUnfocused);
+    SaveAutosaveSettingsToIni(GetSettings().autosaveSettings);
+    SnapshotSavedFovs();
+    SyncSlidersFromSettings();
+}
+
+void* g_gameplayVtClone[kGameplayVtableSlots] = {};
+bool  g_gameplayVtReady = false;
+
+void* Hook_GameplayDtor(void* screen, uint32_t flags) {
+    if (screen && g_exeBase != 0) {
+        SafeWritePtr(reinterpret_cast<uintptr_t>(screen),
+                     reinterpret_cast<void*>(g_exeBase + kRvaGameplayPrimaryVTable));
+    }
+    using FnDtor = void*(*)(void*, uint32_t);
+    return reinterpret_cast<FnDtor>(g_exeBase + kRvaGameplayOrigDtor)(screen, flags);
+}
+
+int32_t Hook_GameplayCanSwitchTab(void* screen) {
+    using FnCanSwitch = int32_t(*)(void*);
+    auto fnOrig = reinterpret_cast<FnCanSwitch>(g_exeBase + kRvaGameplayOrigCanSwitchTab);
+    if (!screen || !GetSettings().autosaveSettings || HasAnyGameplayDialogOpen(screen)) {
+        return fnOrig(screen);
+    }
+
+    const uintptr_t base = reinterpret_cast<uintptr_t>(screen);
+    int32_t openCount = 0;
+    if (SafeReadI32(base + kOffScreenOpenCount, &openCount) && openCount > 0) {
+        return fnOrig(screen);
+    }
+
+    if (HasCustomUnsavedChanges()) {
+        SaveAllModGameplaySettings();
+        RefreshApplyButtonVisibility(screen);
+    }
+
+    if (!HasVanillaUnsavedChanges(screen)) {
+        return fnOrig(screen);
+    }
+
+    uint32_t flags = 0;
+    SafeReadU32(base + kOffScreenFlags, &flags);
+    if ((flags & 4u) != 0) {
+        return 2;
+    }
+
+    const bool hasDiffChanged =
+        reinterpret_cast<FnHasVanillaChanges>(g_exeBase + kRvaGameplayHasDiffChanges)(screen) != 0;
+    uint8_t df2 = 0;
+    uint8_t df4 = 0;
+    SafeReadU8(base + kOffScreenFlagDf2, &df2);
+    SafeReadU8(base + kOffScreenFlagDf4, &df4);
+
+    if (hasDiffChanged && df2 == 0 && df4 == 0) {
+        using FnShowDialog = void(*)(void*, void*, int32_t);
+        reinterpret_cast<FnShowDialog>(g_exeBase + kRvaGameplayShowDialog)(
+            screen, reinterpret_cast<uint8_t*>(screen) + kOffScreenTabDiffDialogSlot, 10);
+        return 2;
+    }
+
+    SafeWriteU32(base + kOffScreenFlags, flags | 4u);
+    LogInfo("[Menu] Autosaved Options -> Gameplay settings on tab switch.");
+    return 2;
+}
+
+void InstallGameplayVtableHook(void* screen) {
+    if (!screen || g_exeBase == 0) return;
+    void* curVt = nullptr;
+    if (!SafeReadPtr(reinterpret_cast<uintptr_t>(screen), &curVt) || !curVt) return;
+    if (curVt == g_gameplayVtClone) return;
+    void* expectedVt = reinterpret_cast<void*>(g_exeBase + kRvaGameplayPrimaryVTable);
+    if (curVt != expectedVt) {
+        LogWarn("[Menu] Unexpected OptionsGameplayScreen vtable %p (expected %p); tab autosave not hooked.",
+                curVt, expectedVt);
+        return;
+    }
+
+    if (!g_gameplayVtReady) {
+        if (!SafeCloneVtable(curVt, g_gameplayVtClone, kGameplayVtableSlots)) return;
+        g_gameplayVtClone[kVtableSlotScreenDtor]      = reinterpret_cast<void*>(&Hook_GameplayDtor);
+        g_gameplayVtClone[kVtableSlotScreenCanSwitch] = reinterpret_cast<void*>(&Hook_GameplayCanSwitchTab);
+        g_gameplayVtReady = true;
+    }
+    SafeWritePtr(reinterpret_cast<uintptr_t>(screen), g_gameplayVtClone);
+}
+
 void Hook_OnBack(void* capture) {
     if (HandleOptionsComboBackPressed(g_ui.currentScreen)) {
         return;
@@ -3358,25 +3657,66 @@ void Hook_OnBack(void* capture) {
     HideHudLayoutPreview();
     g_ui.previewCurrentlyShown = false;
     void* screen = capture ? *reinterpret_cast<void* const*>(capture) : g_ui.currentScreen;
+    auto fnOrigBack = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnBack);
+
+    if (GetSettings().autosaveSettings && screen) {
+        if (HasAnyGameplayDialogOpen(screen)) {
+            fnOrigBack(capture);
+            return;
+        }
+        SaveAllModGameplaySettings();
+
+        if (!HasVanillaUnsavedChanges(screen)) {
+            fnOrigBack(capture);
+            return;
+        }
+
+        const bool hasDiffChanged =
+            reinterpret_cast<FnHasVanillaChanges>(g_exeBase + kRvaGameplayHasDiffChanges)(screen) != 0;
+        uint8_t df2 = 0;
+        uint8_t df4 = 0;
+        SafeReadU8(reinterpret_cast<uintptr_t>(screen) + kOffScreenFlagDf2, &df2);
+        SafeReadU8(reinterpret_cast<uintptr_t>(screen) + kOffScreenFlagDf4, &df4);
+
+        if (hasDiffChanged && df2 == 0 && df4 == 0) {
+            reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnApply)(capture);
+            return;
+        }
+
+        const uintptr_t base = reinterpret_cast<uintptr_t>(screen);
+        uint32_t flags = 0;
+        if (SafeReadU32(base + kOffScreenFlags, &flags)) {
+            SafeWriteU32(base + kOffScreenFlags, flags | 4u);
+        }
+        SafeWriteI32(base + kOffScreenResult, 0);
+
+        void* rootTarget = screen;
+        SafeReadPtr(base + kOffScreenRootHolder, &rootTarget);
+        if (!rootTarget) rootTarget = screen;
+        auto fnGetRoot = reinterpret_cast<FnGetRootElement>(g_exeBase + kRvaGetRootElement);
+        void* rootElem = nullptr;
+        fnGetRoot(rootTarget, &rootElem);
+        if (rootElem) {
+            reinterpret_cast<FnUiSetBool>(g_exeBase + kRvaUiSetEnabled)(rootElem, 0);
+        }
+        DispatchNavBackAnim(screen);
+        LogInfo("[Menu] Autosaved Options -> Gameplay settings on Back.");
+        return;
+    }
+
     if (!HasVanillaUnsavedChanges(screen)) {
         RevertUnsavedHudMotionChanges();
         RevertUnsavedHudLayoutChanges();
         GetSettings().pauseWhileUnfocused = g_ui.savedPauseWhileUnfocused;
         NotifyPauseWhileUnfocusedChanged(GetSettings().pauseWhileUnfocused);
+        GetSettings().autosaveSettings = g_ui.savedAutosaveSettings;
     }
-    auto fnOrigBack = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnBack);
     fnOrigBack(capture);
 }
 
 void Hook_OnApply(void* capture) {
     CloseOptionsComboDropdown(g_ui.currentScreen);
-    SaveAllCameraFovsToIni();
-    SaveAllHudMotionToIni();
-    SaveHudCurveToIni();
-    SaveHudLayoutToIni();
-    SavePauseWhileUnfocusedToIni(GetSettings().pauseWhileUnfocused);
-    SnapshotSavedFovs();
-    SyncSlidersFromSettings();
+    SaveAllModGameplaySettings();
     LogInfo("[Menu] Applied and saved Camera FOV, HUD Motion & HUD Layout settings to INI.");
     auto fnOrigApply = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnApply);
     fnOrigApply(capture);
@@ -3398,6 +3738,8 @@ void Hook_OnRestoreDefaults(void* capture) {
     GetSettings().pauseWhileUnfocused = true;
     NotifyPauseWhileUnfocusedChanged(true);
     SavePauseWhileUnfocusedToIni(true);
+    GetSettings().autosaveSettings = false;
+    SaveAutosaveSettingsToIni(false);
     SnapshotSavedFovs();
     SyncSlidersFromSettings();
     auto fnOrigRestore = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnRestoreDefaults);
@@ -3468,6 +3810,12 @@ bool InstallGameplayFovMenuHooks(uintptr_t exeBase) {
     };
     g_pauseUnfocusedFactoryVtable = {
         reinterpret_cast<void*>(&Hook_PauseWhileUnfocusedFactoryInvoke),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    };
+    g_autosaveSettingsFactoryVtable = {
+        reinterpret_cast<void*>(&Hook_AutosaveSettingsFactoryInvoke),
         origCopyQword,
         origCopyQword,
         origNoop

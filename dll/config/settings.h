@@ -514,6 +514,7 @@ struct ModSettings {
     bool enabled = true;
     bool skipIntro = false;
     bool pauseWhileUnfocused = true;
+    bool autosaveSettings = false;
     bool fixSponsorProgress = true;
     bool keepSponsorProgressOnSwitch = true;
     bool logVerbose = true;
@@ -545,5 +546,6 @@ bool SaveHudCurveToIni();
 bool SaveHudLayoutToIni();
 bool SaveSkipIntroToIni(bool skipIntro);
 bool SavePauseWhileUnfocusedToIni(bool pauseWhileUnfocused);
+bool SaveAutosaveSettingsToIni(bool autosaveSettings);
 
 } // namespace glmod

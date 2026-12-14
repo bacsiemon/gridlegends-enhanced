@@ -60,9 +60,9 @@ constexpr uintptr_t kOffSliderValueElemId         = 0x278; // const char* ("valu
 
 constexpr size_t    kTrackVtableSlotCount         = 21;
 constexpr size_t    kSliderVtableSlotCount        = 22;
-constexpr size_t    kInputMgrVtableSlotCount      = 32;
+constexpr size_t    kInputMgrVtableSlotCount      = 17; // 0x1414D1AF0 slots [0..16]
 
-constexpr size_t    kVtableSlotInputDtor          = 0;
+constexpr size_t    kVtableSlotInputDown          = 0;
 constexpr size_t    kVtableSlotInputJustPressed   = 1;
 constexpr size_t    kVtableSlotInputHeld          = 2;
 constexpr size_t    kVtableSlotInputActionAxis    = 4;
@@ -146,7 +146,6 @@ using FnFontGetGlyph        = const void*(*)(void* fontStyle, uint32_t, uint32_t
 using FnElemCS              = void(*)(void* cs);
 using FnUiAllocFree         = void(*)(void* alloc, void* ptr);
 
-using FnInputMgrDtor        = void*(*)(void* mgr, uint32_t flags);
 using FnInputMgrActionBool  = uint8_t(*)(void* mgr, const HashedString* act);
 using FnInputMgrActionFloat = float(*)(void* mgr, const HashedString* act);
 using FnInputMgrMode        = uint8_t(*)(void* mgr);
@@ -2095,18 +2094,13 @@ bool IsInputSuppressed() {
     return g_edit.active || g_suppressInputFrames > 0;
 }
 
-void* Hook_InputMgrDtor(void* mgr, uint32_t flags) {
-    void* origVt = g_inputMgrOrigVt;
-    if (mgr == g_hookedInputMgr && origVt) {
-        SafeWritePtr(reinterpret_cast<uintptr_t>(mgr), origVt);
-        g_hookedInputMgr = nullptr;
-        g_inputMgrOrigVt = nullptr;
-        void* origDtor = nullptr;
-        if (SafeReadPtr(reinterpret_cast<uintptr_t>(origVt) + kVtableSlotInputDtor * sizeof(void*), &origDtor) && origDtor) {
-            return reinterpret_cast<FnInputMgrDtor>(origDtor)(mgr, flags);
-        }
+uint8_t Hook_InputMgrIsActionDown(void* mgr, const HashedString* act) {
+    if (IsInputSuppressed()) return 0;
+    void* fn = nullptr;
+    if (g_inputMgrOrigVt && SafeReadPtr(reinterpret_cast<uintptr_t>(g_inputMgrOrigVt) + kVtableSlotInputDown * sizeof(void*), &fn) && fn) {
+        return reinterpret_cast<FnInputMgrActionBool>(fn)(mgr, act);
     }
-    return mgr;
+    return 0;
 }
 
 uint8_t Hook_InputMgrIsActionJustPressed(void* mgr, const HashedString* act) {
@@ -2164,7 +2158,7 @@ int32_t Hook_InputMgrGetWheelDown(void* mgr) {
 }
 
 void EnsureInputMgrHooked(void* inputCtx) {
-    if (!inputCtx) return;
+    if (!inputCtx || g_exeBase == 0) return;
     void* mgr = nullptr;
     if (!SafeReadPtr(reinterpret_cast<uintptr_t>(inputCtx) + kOffInputCtxMgr, &mgr) || !mgr) {
         return;
@@ -2175,15 +2169,25 @@ void EnsureInputMgrHooked(void* inputCtx) {
     if (!SafeReadPtr(reinterpret_cast<uintptr_t>(mgr), &origVt) || !origVt) return;
     if (origVt == g_inputMgrClonedVt) return;
 
+    // Only hook the real long-lived IUIInputProvider; modals pass a stack-allocated
+    // NullInputProvider (0x141554130) inside 0x1408E5EF0 whose stack slot is destroyed on return.
+    if (reinterpret_cast<uintptr_t>(origVt) != (g_exeBase + kRvaRealInputProviderVTable)) {
+        return;
+    }
+
     size_t copied = 0;
     if (!SafeCloneVtable(origVt, g_inputMgrClonedVt, kInputMgrVtableSlotCount, &copied) || copied <= kVtableSlotInputWheelDown) {
         return;
     }
 
+    if (g_hookedInputMgr && g_inputMgrOrigVt) {
+        SafeWritePtr(reinterpret_cast<uintptr_t>(g_hookedInputMgr), g_inputMgrOrigVt);
+    }
+
     g_hookedInputMgr = mgr;
     g_inputMgrOrigVt = origVt;
 
-    g_inputMgrClonedVt[kVtableSlotInputDtor]        = reinterpret_cast<void*>(&Hook_InputMgrDtor);
+    g_inputMgrClonedVt[kVtableSlotInputDown]        = reinterpret_cast<void*>(&Hook_InputMgrIsActionDown);
     g_inputMgrClonedVt[kVtableSlotInputJustPressed] = reinterpret_cast<void*>(&Hook_InputMgrIsActionJustPressed);
     g_inputMgrClonedVt[kVtableSlotInputHeld]        = reinterpret_cast<void*>(&Hook_InputMgrIsActionHeld);
     g_inputMgrClonedVt[kVtableSlotInputActionAxis]  = reinterpret_cast<void*>(&Hook_InputMgrGetActionAxis);

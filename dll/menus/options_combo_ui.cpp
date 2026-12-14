@@ -1,6 +1,7 @@
 #include "menus/options_combo_ui.h"
 #include "menus/gameplay_fov_menu.h"
 #include "menus/slider_text_input.h"
+#include "config/settings.h"
 #include "core/game_rvas.h"
 #include "core/logger.h"
 
@@ -57,10 +58,18 @@ constexpr size_t    kVideoAdvEntryStride           = 0x40;
 
 constexpr size_t    kComboVtableSlotCount          = 26;    // BaseComboExtendedControl primary vtable [0..25]
 constexpr size_t    kButtonVtableSlotCount         = 26;    // ButtonControl primary vtable [0..25]
+constexpr size_t    kEditDevVtableSlots            = 44;    // OptionsEditDeviceScreen primary vtable [0..43]
+constexpr uintptr_t kOffAudioFlags                 = 0x2B8; // uint32_t flags (bit 1 = 0x2 Apply+Back)
+constexpr uintptr_t kOffAudioDialog                = 0x3B0; // Active modal dialog handle
+constexpr uintptr_t kOffEditDevOpenCount           = 0x1D0; // int32_t open/active count
+constexpr uintptr_t kOffEditDevFlags               = 0x2D0; // uint32_t flags (bit 0 = 0x1 Apply)
+constexpr uintptr_t kOffEditDevValidateDlgSlot     = 0x398; // Binding validation modal dialog slot
+constexpr uintptr_t kOffEditDevDialogOffsets[7]    = { 0x350, 0x378, 0x3A0, 0x3C8, 0x3F0, 0x418, 0x440 };
 constexpr size_t    kVtableSlotDtor                = 1;     // +0x08
 constexpr size_t    kVtableSlotGetFocusNode        = 3;     // +0x18 (returns control + 0x60)
 constexpr size_t    kVtableSlotUpdate              = 14;    // +0x70
 constexpr size_t    kVtableSlotRefreshDisplay      = 21;    // +0xA8
+constexpr size_t    kVtableSlotEditDevCanSwitch    = 38;    // +0x130 CanSwitchTab
 
 constexpr int8_t    kMarginTop                     = 0;
 constexpr int8_t    kMarginBottom                  = 1;
@@ -363,6 +372,9 @@ bool g_initialized = false;
 void* g_videoScreen = nullptr;
 void* g_audioScreen = nullptr;
 void* g_editDevScreen = nullptr;
+void* g_editDevVtClone[kEditDevVtableSlots] = {};
+bool g_editDevVtReady = false;
+void* g_pendingEditDevBackScreen = nullptr;
 
 CmuiFuncVtable g_comboFactorySpyVtable{};
 CmuiFuncVtable g_dropdownItemClickVtable{};
@@ -408,6 +420,16 @@ bool SafeReadUInt32(uintptr_t addr, uint32_t* outVal) {
     if (addr < 0x10000 || !outVal) return false;
     __try {
         *outVal = *reinterpret_cast<const uint32_t*>(addr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool SafeReadInt32(uintptr_t addr, int32_t* outVal) {
+    if (addr < 0x10000 || !outVal) return false;
+    __try {
+        *outVal = *reinterpret_cast<const int32_t*>(addr);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -2139,8 +2161,118 @@ void* Hook_AudioInfoPanelInvoke(void* capture, void** pPanel, const char** pElem
         capture, pPanel, pElemPath, pRowElem);
 }
 
+bool HasAnyEditDevDialogOpen(void* screen) {
+    if (!screen) return false;
+    const uintptr_t base = reinterpret_cast<uintptr_t>(screen);
+    for (uintptr_t off : kOffEditDevDialogOffsets) {
+        void* dlg = nullptr;
+        if (SafeReadPtr(base + off, &dlg) && dlg != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void* Hook_EditDevDtor(void* screen, uint32_t flags) {
+    if (screen && g_exeBase != 0) {
+        SafeWritePtr(reinterpret_cast<uintptr_t>(screen),
+                     reinterpret_cast<void*>(g_exeBase + kRvaEditDevPrimaryVTable));
+    }
+    if (g_pendingEditDevBackScreen == screen) {
+        g_pendingEditDevBackScreen = nullptr;
+    }
+    if (g_editDevScreen == screen) {
+        g_editDevScreen = nullptr;
+    }
+    using FnDtor = void*(*)(void*, uint32_t);
+    return reinterpret_cast<FnDtor>(g_exeBase + kRvaEditDevOrigDtor)(screen, flags);
+}
+
+void Hook_EditDevUpdate(void* screen, float dt, void* inputCtx) {
+    using FnScreenUpdate = void(*)(void*, float, void*);
+    reinterpret_cast<FnScreenUpdate>(g_exeBase + kRvaEditDevOrigUpdate)(screen, dt, inputCtx);
+
+    if (screen && g_pendingEditDevBackScreen == screen) {
+        uint32_t flags = 0;
+        if (SafeReadUInt32(reinterpret_cast<uintptr_t>(screen) + kOffEditDevFlags, &flags) &&
+            (flags & 1u) == 0) {
+            g_pendingEditDevBackScreen = nullptr;
+            if (!HasAnyEditDevDialogOpen(screen)) {
+                reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigEditDevOnBackInvoke)(&screen);
+            }
+        }
+    }
+}
+
+uint32_t Hook_EditDevCanSwitchTab(void* screen) {
+    if (GetSettings().autosaveSettings && screen && !HasAnyEditDevDialogOpen(screen)) {
+        const uintptr_t base = reinterpret_cast<uintptr_t>(screen);
+        int32_t openCount = 1;
+        if (SafeReadInt32(base + kOffEditDevOpenCount, &openCount) && openCount <= 0) {
+            using FnHasChanges = uint8_t(*)(void*);
+            if (reinterpret_cast<FnHasChanges>(g_exeBase + kRvaEditDevHasChanges)(screen) != 0) {
+                uint32_t flags = 0;
+                SafeReadUInt32(base + kOffEditDevFlags, &flags);
+                if ((flags & 1u) != 0) {
+                    return 2u;
+                }
+                using FnValidate = uint8_t(*)(void*, void*);
+                const uint8_t invalid = reinterpret_cast<FnValidate>(g_exeBase + kRvaEditDevValidateBindings)(
+                    screen, reinterpret_cast<uint8_t*>(screen) + kOffEditDevValidateDlgSlot);
+                if (invalid == 0) {
+                    SafeWriteUInt32(base + kOffEditDevFlags, flags | 1u);
+                    LogInfo("[Autosave] Queued Apply on tab switch for Options -> Controls (Edit Device).");
+                }
+                return 2u;
+            }
+        }
+    }
+    using FnCanSwitch = uint32_t(*)(void*);
+    return reinterpret_cast<FnCanSwitch>(g_exeBase + kRvaEditDevOrigCanSwitchTab)(screen);
+}
+
+void InstallEditDevVtableHook(void* screen) {
+    if (!screen || g_exeBase == 0) return;
+    void* curVt = nullptr;
+    if (!SafeReadPtr(reinterpret_cast<uintptr_t>(screen), &curVt) || !curVt) return;
+    if (curVt == g_editDevVtClone) return;
+    void* expectedVt = reinterpret_cast<void*>(g_exeBase + kRvaEditDevPrimaryVTable);
+    if (curVt != expectedVt) return;
+
+    if (!g_editDevVtReady) {
+        if (!SafeCloneVtable(curVt, g_editDevVtClone, kEditDevVtableSlots)) return;
+        g_editDevVtClone[kVtableSlotDtor]              = reinterpret_cast<void*>(&Hook_EditDevDtor);
+        g_editDevVtClone[kVtableSlotUpdate]            = reinterpret_cast<void*>(&Hook_EditDevUpdate);
+        g_editDevVtClone[kVtableSlotEditDevCanSwitch]  = reinterpret_cast<void*>(&Hook_EditDevCanSwitchTab);
+        g_editDevVtReady = true;
+    }
+    SafeWritePtr(reinterpret_cast<uintptr_t>(screen), g_editDevVtClone);
+}
+
 void Hook_AudioOnBack(void* capture) {
     if (HandleOptionsComboBackPressed(g_audioScreen)) return;
+    void* screen = g_audioScreen;
+    if (capture) {
+        void* capScreen = nullptr;
+        if (SafeReadPtr(reinterpret_cast<uintptr_t>(capture), &capScreen) && capScreen) {
+            screen = capScreen;
+        }
+    }
+    if (GetSettings().autosaveSettings && screen) {
+        void* dlg = nullptr;
+        SafeReadPtr(reinterpret_cast<uintptr_t>(screen) + kOffAudioDialog, &dlg);
+        if (!dlg) {
+            using FnHasChanges = uint8_t(*)(void*);
+            if (reinterpret_cast<FnHasChanges>(g_exeBase + kRvaAudioHasChanges)(screen) != 0) {
+                uint32_t flags = 0;
+                if (SafeReadUInt32(reinterpret_cast<uintptr_t>(screen) + kOffAudioFlags, &flags)) {
+                    SafeWriteUInt32(reinterpret_cast<uintptr_t>(screen) + kOffAudioFlags, flags | 2u);
+                    LogInfo("[Autosave] Queued Apply+Back for Options -> Audio.");
+                    return;
+                }
+            }
+        }
+    }
     reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigAudioOnBackInvoke)(capture);
 }
 
@@ -2162,7 +2294,9 @@ void* Hook_EditDevInfoPanelInvoke(void* capture, void** pPanel, const char** pEl
         void* screen = nullptr;
         if (SafeReadPtr(reinterpret_cast<uintptr_t>(capture), &screen) && screen) {
             g_editDevScreen = screen;
+            g_pendingEditDevBackScreen = nullptr;
             ResetOptionsComboUiForScreen(screen);
+            InstallEditDevVtableHook(screen);
             WrapSmartScreenComboTabs(screen, cfg, 0);
         }
     }
@@ -2172,6 +2306,26 @@ void* Hook_EditDevInfoPanelInvoke(void* capture, void** pPanel, const char** pEl
 
 void Hook_EditDevOnBack(void* capture) {
     if (HandleOptionsComboBackPressed(g_editDevScreen)) return;
+    void* screen = g_editDevScreen;
+    if (capture) {
+        void* capScreen = nullptr;
+        if (SafeReadPtr(reinterpret_cast<uintptr_t>(capture), &capScreen) && capScreen) {
+            screen = capScreen;
+        }
+    }
+    if (GetSettings().autosaveSettings && screen && !HasAnyEditDevDialogOpen(screen)) {
+        using FnHasChanges = uint8_t(*)(void*);
+        if (reinterpret_cast<FnHasChanges>(g_exeBase + kRvaEditDevHasChanges)(screen) != 0) {
+            reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigEditDevOnApplyInvoke)(capture);
+            uint32_t flags = 0;
+            if (SafeReadUInt32(reinterpret_cast<uintptr_t>(screen) + kOffEditDevFlags, &flags) &&
+                (flags & 1u) != 0) {
+                g_pendingEditDevBackScreen = screen;
+                LogInfo("[Autosave] Queued Apply+Back for Options -> Controls (Edit Device).");
+            }
+            return;
+        }
+    }
     reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigEditDevOnBackInvoke)(capture);
 }
 
@@ -2295,6 +2449,7 @@ void RegisterVideoOptionsScreen(void* videoScreen) {
 
 void ResetOptionsComboUiForScreen(void* screen) {
     if (!g_initialized) return;
+    g_pendingEditDevBackScreen = nullptr;
     CancelSliderTextInput();
     if (g_dd.isOpen) {
         CloseDropdownInternal(false);
