@@ -1,4 +1,5 @@
 #include "menus/gameplay_fov_menu.h"
+#include "menus/menu_strings.h"
 #include "menus/options_combo_ui.h"
 #include "camera/fov_controller.h"
 #include "config/settings.h"
@@ -213,6 +214,7 @@ enum HudLayoutComboKind : uint64_t {
     HUD_LAYOUT_COMBO_CURVE_MODE = 12,
     HUD_LAYOUT_COMBO_PAUSE_WHILE_UNFOCUSED = 13,
     HUD_LAYOUT_COMBO_AUTOSAVE_SETTINGS = 14,
+    HUD_LAYOUT_COMBO_COLLISION_FIX = 15,
 };
 
 enum HudLayoutSliderKind : uint64_t {
@@ -249,6 +251,8 @@ struct GameplayMenuState {
     bool savedPauseWhileUnfocused = true;
     void* autosaveSettingsToggle = nullptr;
     bool savedAutosaveSettings = false;
+    void* collisionFixCombo = nullptr;
+    CollisionFixPreset savedCollisionFixPreset = COLLISION_FIX_VANILLA;
     void* fovBackBtn = nullptr;
     std::vector<void*> fovSubmenuRows;
     std::vector<void*> fovSubmenuWidgets;
@@ -342,6 +346,8 @@ struct GameplayMenuState {
         savedPauseWhileUnfocused = true;
         autosaveSettingsToggle = nullptr;
         savedAutosaveSettings = false;
+        collisionFixCombo = nullptr;
+        savedCollisionFixPreset = COLLISION_FIX_VANILLA;
         fovBackBtn = nullptr;
         fovSubmenuRows.clear();
         fovSubmenuWidgets.clear();
@@ -431,6 +437,7 @@ CmuiFuncVtable g_hudScaleFormatterVtable{};
 CmuiFuncVtable g_gameplayRowSpyVtable{};
 CmuiFuncVtable g_pauseUnfocusedFactoryVtable{};
 CmuiFuncVtable g_autosaveSettingsFactoryVtable{};
+CmuiFuncVtable g_collisionFixFactoryVtable{};
 CmuiFuncVtable g_fovSubmenuBtnFactoryVtable{};
 CmuiFuncVtable g_backBtnFactoryVtable{};
 CmuiFuncVtable g_camSliderFactoryVtable{};
@@ -1008,6 +1015,7 @@ void SnapshotSavedFovs() {
     g_ui.savedHudLayout = cfg.hudLayout;
     g_ui.savedPauseWhileUnfocused = cfg.pauseWhileUnfocused;
     g_ui.savedAutosaveSettings = cfg.autosaveSettings;
+    g_ui.savedCollisionFixPreset = cfg.collisionFix.preset;
 }
 
 bool HudElementLayoutDiffers(const HudElementLayout& a, const HudElementLayout& b) {
@@ -1382,6 +1390,13 @@ void UpdateAutosaveSettingsDot(bool curVal) {
         g_ui.autosaveSettingsToggle, changed ? 1 : 0);
 }
 
+void UpdateCollisionFixDot(CollisionFixPreset curVal) {
+    if (!g_ui.collisionFixCombo || g_exeBase == 0) return;
+    bool changed = (curVal != g_ui.savedCollisionFixPreset);
+    reinterpret_cast<FnUiSetBool>(g_exeBase + kRvaSetChangedOptionVis)(
+        g_ui.collisionFixCombo, changed ? 1 : 0);
+}
+
 void SyncSlidersFromSettings() {
     auto fnSetVal = reinterpret_cast<FnSetSliderValue>(g_exeBase + kRvaSetSliderValue);
     auto fnSetToggle = reinterpret_cast<FnSetToggleValue>(g_exeBase + kRvaSetToggleValue);
@@ -1424,6 +1439,13 @@ void SyncSlidersFromSettings() {
         UpdateAutosaveSettingsDot(cfg.autosaveSettings);
     }
 
+    if (g_ui.collisionFixCombo != nullptr) {
+        g_ui.suppressLayoutCb = true;
+        fnSetToggle(g_ui.collisionFixCombo, static_cast<uint8_t>(cfg.collisionFix.preset));
+        g_ui.suppressLayoutCb = false;
+        UpdateCollisionFixDot(cfg.collisionFix.preset);
+    }
+
     SyncHudLayoutControlsFromSettings(ShouldShowHudLayoutPreview(g_ui.currentScreen));
 }
 
@@ -1460,6 +1482,9 @@ bool HasCustomUnsavedChanges() {
         return true;
     }
     if (cfg.autosaveSettings != g_ui.savedAutosaveSettings) {
+        return true;
+    }
+    if (cfg.collisionFix.preset != g_ui.savedCollisionFixPreset) {
         return true;
     }
     for (int i = 0; i < HUD_MOTION_COUNT; ++i) {
@@ -1587,7 +1612,7 @@ void SetHudElemSubmenuOpen(int slot) {
     if (open) {
         g_ui.selectedHudElement = slot;
         g_ui.hoveredHudElem = slot;
-        LogInfo("[Menu] HUD Element sub-menu -> OPEN (%s)", kHudElementSlots[slot].label);
+        LogInfo("[Menu] HUD Element sub-menu -> OPEN (%s)", menu_text::kHudElementLabels[slot]);
     } else {
         LogInfo("[Menu] HUD Element sub-menu -> CLOSED (returning to OSD tab)");
     }
@@ -1703,7 +1728,7 @@ void* Hook_OsdRowSpyInvoke(void* capture, void** pPanel, const char** pElemPath,
             void* fullOsdWidget = nullptr;
             if (SafeReadPtr(reinterpret_cast<uintptr_t>(g_ui.currentScreen) + kOffScreenFullOsdCombo, &fullOsdWidget) &&
                 fullOsdWidget == widget) {
-                SetWidgetLabelText(widget, kOffComboLabelObj, "Visibility");
+                SetWidgetLabelText(widget, kOffComboLabelObj, menu_text::kOsdVisibilityLabel);
             }
         }
     }
@@ -1861,8 +1886,8 @@ void* Hook_FovSubmenuBtnFactoryInvoke(void* capture, void** pPanel, const char**
     }
     LogInfo("[Menu] Creating native 'Field of View' button row (path=%s)", elemPath);
     void* btn = CreateNativeButtonRowCustomInfo(
-        screen, panel, elemPath, "Field of View", &g_openSubmenuClickVtable,
-        "Configure individual Field of View angles for each driving camera.");
+        screen, panel, elemPath, menu_text::kFieldOfViewLabel, &g_openSubmenuClickVtable,
+        menu_text::kFieldOfViewInfo);
     if (btn) {
         g_ui.fovSubmenuBtn = btn;
         g_ui.gameplayWidgets.push_back(btn);
@@ -1879,8 +1904,8 @@ void* Hook_BackBtnFactoryInvoke(void* capture, void** pPanel, const char** pElem
     void* panel = pPanel ? *pPanel : nullptr;
     const char* elemPath = pElemPath ? *pElemPath : "";
     void* btn = CreateNativeButtonRowCustomInfo(
-        screen, panel, elemPath, "< Back (Gameplay)", &g_closeSubmenuClickVtable,
-        "Return to Gameplay options.");
+        screen, panel, elemPath, menu_text::kBackToGameplayLabel, &g_closeSubmenuClickVtable,
+        menu_text::kBackToGameplayInfo);
     if (btn) {
         g_ui.fovBackBtn = btn;
         g_ui.fovSubmenuWidgets.push_back(btn);
@@ -1970,13 +1995,13 @@ void* Hook_CameraSliderFactoryInvoke(void* capture, void** pPanel, const char** 
     // 5. Set localized camera label (falling back to English if lookup fails)
     const char* label = fnGetLng(screen, kCameraSlots[slot].lngKey);
     if (!label || label[0] == '\0') {
-        label = kCameraSlots[slot].fallbackLabel;
+        label = menu_text::kCameraFallbackLabels[slot];
     }
     SetWidgetLabelText(slider, kOffSliderLabelObj, label);
 
     // 6. Bind camera-specific hover info panel text + hover audio across slider and children
-    BindCustomHoverInfo(screen, slider, kCameraSlots[slot].infoText);
-    BindSliderChildrenCustomHoverInfo(screen, slider, kCameraSlots[slot].infoText);
+    BindCustomHoverInfo(screen, slider, menu_text::kCameraInfoTexts[slot]);
+    BindSliderChildrenCustomHoverInfo(screen, slider, menu_text::kCameraInfoTexts[slot]);
 
     // 7. Set initial slider value without triggering a write-back, and sync changed_option dot
     const auto& cfg = GetSettings();
@@ -2006,8 +2031,8 @@ void* Hook_HudMotionBtnFactoryInvoke(void* capture, void** pPanel, const char** 
     }
     LogInfo("[Menu] Creating native 'HUD Motion' button row in OSD tab (path=%s)", elemPath);
     void* btn = CreateNativeButtonRowCustomInfo(
-        screen, panel, elemPath, "HUD Motion", &g_openHudMotionClickVtable,
-        "Configure HUD movement effects while driving", 0, kPreviewHoverOverview);
+        screen, panel, elemPath, menu_text::kHudMotionLabel, &g_openHudMotionClickVtable,
+        menu_text::kHudMotionInfo, 0, kPreviewHoverOverview);
     if (btn) {
         g_ui.hudMotionBtn = btn;
         g_ui.osdWidgets.push_back(btn);
@@ -2020,8 +2045,8 @@ void* Hook_HudMotionBackBtnFactoryInvoke(void* capture, void** pPanel, const cha
     void* panel = pPanel ? *pPanel : nullptr;
     const char* elemPath = pElemPath ? *pElemPath : "";
     void* btn = CreateNativeButtonRowCustomInfo(
-        screen, panel, elemPath, "< Back (On-Screen Display)", &g_closeHudMotionClickVtable,
-        "Return to On-Screen Display options.");
+        screen, panel, elemPath, menu_text::kBackToOsdLabel, &g_closeHudMotionClickVtable,
+        menu_text::kBackToOsdInfo);
     if (btn) {
         g_ui.hudMotionBackBtn = btn;
         g_ui.hudMotionSubmenuWidgets.push_back(btn);
@@ -2103,10 +2128,10 @@ void* Hook_HudMotionSliderFactoryInvoke(void* capture, void** pPanel, const char
     onChanged.capture[0] = static_cast<uint64_t>(slot);
     fnSetSliderCb(slider, &onChanged);
 
-    SetWidgetLabelText(slider, kOffSliderLabelObj, kHudMotionSlots[slot].label);
+    SetWidgetLabelText(slider, kOffSliderLabelObj, menu_text::kHudMotionSlotLabels[slot]);
 
-    BindCustomHoverInfo(screen, slider, kHudMotionSlots[slot].infoText);
-    BindSliderChildrenCustomHoverInfo(screen, slider, kHudMotionSlots[slot].infoText);
+    BindCustomHoverInfo(screen, slider, menu_text::kHudMotionSlotInfoTexts[slot]);
+    BindSliderChildrenCustomHoverInfo(screen, slider, menu_text::kHudMotionSlotInfoTexts[slot]);
 
     float initVal = GetSettings().hudMotion[slot];
     g_ui.suppressSliderCb = true;
@@ -2121,7 +2146,7 @@ void* Hook_HudMotionSliderFactoryInvoke(void* capture, void** pPanel, const char
     }
 
     LogInfo("[Menu] Created native HUD Motion slider [%d] \"%s\" (init=%.0f)",
-            slot, kHudMotionSlots[slot].label, initVal);
+            slot, menu_text::kHudMotionSlotLabels[slot], initVal);
     return slider;
 }
 
@@ -2162,8 +2187,7 @@ void* Hook_HudMotionRollSpyInvoke(void* capture, void** pPanel, const char** pEl
     if (widget) {
         g_ui.hudMotionRollToggle = widget;
         g_ui.hudMotionSubmenuWidgets.push_back(widget);
-        BindCustomHoverInfo(g_ui.currentScreen, widget,
-                            "Rotate HUD smoothly with camera bank angle.");
+        BindCustomHoverInfo(g_ui.currentScreen, widget, menu_text::kHudMotionRollInfo);
         BindCustomNavWrap(widget, NavWrapMode::HudMotionTailDown);
     }
     if (pRowElem && *pRowElem) {
@@ -2257,19 +2281,18 @@ void* Hook_PauseWhileUnfocusedFactoryInvoke(void* capture, void** pPanel, const 
         g_ui.gameplayRows.push_back(rowElem);
     }
 
-    static constexpr const char* kOffOn[2] = { "Off", "On" };
     const bool initVal = GetSettings().pauseWhileUnfocused;
     void* widget = CreateNativeComboU8Row(
         screen,
         panel,
         elemPath,
         rowElem,
-        "Pause While Unfocused",
-        kOffOn,
-        2,
+        menu_text::kPauseWhileUnfocusedLabel,
+        menu_text::kOffOnLabels.data(),
+        menu_text::kOffOnLabels.size(),
         initVal ? 1u : 0u,
         HUD_LAYOUT_COMBO_PAUSE_WHILE_UNFOCUSED,
-        "Automatically pause the race when the game window loses focus.");
+        menu_text::kPauseWhileUnfocusedInfo);
     if (widget) {
         g_ui.pauseWhileUnfocusedToggle = widget;
         UpdatePauseWhileUnfocusedDot(initVal);
@@ -2293,19 +2316,18 @@ void* Hook_AutosaveSettingsFactoryInvoke(void* capture, void** pPanel, const cha
         g_ui.gameplayRows.push_back(rowElem);
     }
 
-    static constexpr const char* kOffOn[2] = { "Off", "On" };
     const bool initVal = GetSettings().autosaveSettings;
     void* widget = CreateNativeComboU8Row(
         screen,
         panel,
         elemPath,
         rowElem,
-        "Autosave Settings",
-        kOffOn,
-        2,
+        menu_text::kAutosaveSettingsLabel,
+        menu_text::kOffOnLabels.data(),
+        menu_text::kOffOnLabels.size(),
         initVal ? 1u : 0u,
         HUD_LAYOUT_COMBO_AUTOSAVE_SETTINGS,
-        "Automatically apply and save non-graphics settings (Gameplay, Audio, Controls) when exiting without confirmation.");
+        menu_text::kAutosaveSettingsInfo);
     if (widget) {
         g_ui.autosaveSettingsToggle = widget;
         UpdateAutosaveSettingsDot(initVal);
@@ -2317,6 +2339,41 @@ void* Hook_AutosaveSettingsFactoryInvoke(void* capture, void** pPanel, const cha
     }
     LogInfo("[Menu] Created 'Autosave Settings' toggle in Options -> Gameplay (init=%s)",
             initVal ? "ON" : "OFF");
+    return widget;
+}
+
+void* Hook_CollisionFixFactoryInvoke(void* capture, void** pPanel, const char** pElemPath, void** pRowElem) {
+    void* screen = capture ? reinterpret_cast<void*>(reinterpret_cast<uint64_t*>(capture)[0]) : g_ui.currentScreen;
+    void* panel = pPanel ? *pPanel : nullptr;
+    const char* elemPath = pElemPath ? *pElemPath : "";
+    void* rowElem = pRowElem ? *pRowElem : nullptr;
+    if (rowElem) {
+        g_ui.gameplayRows.push_back(rowElem);
+    }
+
+    const CollisionFixPreset initVal = GetSettings().collisionFix.preset;
+    void* widget = CreateNativeComboU8Row(
+        screen,
+        panel,
+        elemPath,
+        rowElem,
+        menu_text::kCollisionFixLabel,
+        menu_text::kCollisionFixPresetLabels.data(),
+        menu_text::kCollisionFixPresetLabels.size(),
+        static_cast<uint8_t>(initVal),
+        HUD_LAYOUT_COMBO_COLLISION_FIX,
+        menu_text::kCollisionFixInfo);
+    if (widget) {
+        g_ui.collisionFixCombo = widget;
+        UpdateCollisionFixDot(initVal);
+        g_ui.gameplayWidgets.push_back(widget);
+    }
+    ++g_ui.invokedGameplayCount;
+    if (g_ui.expectedGameplayCount > 0 && g_ui.invokedGameplayCount >= g_ui.expectedGameplayCount && !g_ui.gameplayWidgets.empty()) {
+        BindCustomNavWrap(g_ui.gameplayWidgets.back(), NavWrapMode::GameplayBottomDown);
+    }
+    LogInfo("[Menu] Created 'AI Vehicle Collision Fix' combo in Options -> Gameplay (init=%s)",
+            menu_text::kCollisionFixPresetLabels[static_cast<size_t>(initVal) % COLLISION_FIX_PRESET_COUNT]);
     return widget;
 }
 
@@ -2356,7 +2413,7 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         hl.previewMode = pm;
         SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
         RefreshApplyButtonVisibility(g_ui.currentScreen);
-        LogInfo("[Menu] HUD Layout Preview -> %s", kHudPreviewModes[val].label);
+        LogInfo("[Menu] HUD Layout Preview -> %s", menu_text::kHudPreviewModeLabels[val]);
         break;
     }
     case HUD_LAYOUT_COMBO_ANCHOR: {
@@ -2379,7 +2436,7 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         SyncHudLayoutControlsFromSettings(true, slot, HUD_EDIT_AXIS_BOTH);
         RefreshApplyButtonVisibility(g_ui.currentScreen);
         LogInfo("[Menu] HUD Layout '%s' anchor -> %s (%.1f, %.1f)",
-                kHudElementSlots[slot].iniKey, kHudAnchors[val].label, el.x, el.y);
+                kHudElementSlots[slot].iniKey, menu_text::kHudAnchorLabels[val], el.x, el.y);
         break;
     }
     case HUD_LAYOUT_COMBO_ALIGN: {
@@ -2396,7 +2453,7 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         SyncHudLayoutControlsFromSettings(true, slot, HUD_EDIT_AXIS_BOTH);
         RefreshApplyButtonVisibility(g_ui.currentScreen);
         LogInfo("[Menu] HUD Layout '%s' alignment -> %s",
-                kHudElementSlots[slot].iniKey, kHudContentAligns[val].label);
+                kHudElementSlots[slot].iniKey, menu_text::kHudContentAlignLabels[val]);
         break;
     }
     case HUD_LAYOUT_COMBO_TIMING_ALIGN: {
@@ -2413,7 +2470,7 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         SyncHudLayoutControlsFromSettings(true, slot, HUD_EDIT_AXIS_BOTH);
         RefreshApplyButtonVisibility(g_ui.currentScreen);
         LogInfo("[Menu] HUD Layout '%s' alignment -> %s",
-                kHudElementSlots[slot].iniKey, kHudContentAligns[static_cast<size_t>(newAlign)].label);
+                kHudElementSlots[slot].iniKey, menu_text::kHudContentAlignLabels[static_cast<size_t>(newAlign)]);
         break;
     }
     case HUD_LAYOUT_COMBO_MIRROR: {
@@ -2430,7 +2487,7 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         SyncHudLayoutControlsFromSettings(true, slot, HUD_EDIT_AXIS_BOTH);
         RefreshApplyButtonVisibility(g_ui.currentScreen);
         LogInfo("[Menu] HUD Layout '%s' mirror -> %s",
-                kHudElementSlots[slot].iniKey, kHudMirrorModes[val].label);
+                kHudElementSlots[slot].iniKey, menu_text::kHudMirrorModeLabels[val]);
         break;
     }
     case HUD_LAYOUT_COMBO_TEAMMATE_INFO_MODE: {
@@ -2444,7 +2501,7 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
         SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
         RefreshApplyButtonVisibility(g_ui.currentScreen);
-        LogInfo("[Menu] HUD Layout Teammate Info -> %s", kHudTeammateInfoModes[val].label);
+        LogInfo("[Menu] HUD Layout Teammate Info -> %s", menu_text::kHudTeammateInfoModeLabels[val]);
         break;
     }
     case HUD_LAYOUT_COMBO_DRIVER_ICON: {
@@ -2458,7 +2515,7 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
         SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
         RefreshApplyButtonVisibility(g_ui.currentScreen);
-        LogInfo("[Menu] HUD Layout Driver Icon -> %s", kHudDriverIconModes[val].label);
+        LogInfo("[Menu] HUD Layout Driver Icon -> %s", menu_text::kHudDriverIconModeLabels[val]);
         break;
     }
     case HUD_LAYOUT_COMBO_MINIMAP_ICON_AUTO_SCALE: {
@@ -2479,7 +2536,7 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         NotifyHudLayoutChanged(-1, HUD_EDIT_AXIS_BOTH);
         SyncHudLayoutControlsFromSettings(true, -1, HUD_EDIT_AXIS_BOTH);
         RefreshApplyButtonVisibility(g_ui.currentScreen);
-        LogInfo("[Menu] Minimap Type -> %s", kHudMinimapTypes[val].label);
+        LogInfo("[Menu] Minimap Type -> %s", menu_text::kHudMinimapTypeLabels[val]);
         break;
     }
     case HUD_LAYOUT_COMBO_MINIMAP_AUTO_ROTATE: {
@@ -2499,7 +2556,7 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         NotifyHudCurveModeChanged(newMode);
         SyncHudLayoutControlsFromSettings(false, -1, HUD_EDIT_AXIS_BOTH);
         RefreshApplyButtonVisibility(g_ui.currentScreen);
-        LogInfo("[Menu] HUD Curve -> %s", kHudCurveModes[val].label);
+        LogInfo("[Menu] HUD Curve -> %s", menu_text::kHudCurveModeLabels[val]);
         break;
     }
     case HUD_LAYOUT_COMBO_PAUSE_WHILE_UNFOCUSED: {
@@ -2521,6 +2578,17 @@ void Hook_OnHudLayoutComboChanged(void* capture, const uint8_t* newValPtr) {
         UpdateAutosaveSettingsDot(v);
         RefreshApplyButtonVisibility(g_ui.currentScreen);
         LogInfo("[Menu] Autosave Settings -> %s", v ? "ON" : "OFF");
+        break;
+    }
+    case HUD_LAYOUT_COMBO_COLLISION_FIX: {
+        if (val >= COLLISION_FIX_PRESET_COUNT) return;
+        auto p = static_cast<CollisionFixPreset>(val);
+        auto& cfg = GetSettings();
+        if (cfg.collisionFix.preset == p) return;
+        cfg.collisionFix.preset = p;
+        UpdateCollisionFixDot(p);
+        RefreshApplyButtonVisibility(g_ui.currentScreen);
+        LogInfo("[Menu] AI Vehicle Collision Fix -> %s", menu_text::kCollisionFixPresetLabels[val]);
         break;
     }
     }
@@ -2661,17 +2729,17 @@ void* Hook_HudElemBtnFactoryInvoke(void* capture, void** pPanel, const char** pE
                                     slot == HUD_ELEM_RACECRAFT ||
                                     slot == HUD_ELEM_BANKED_RACECRAFT);
     const char* infoText = (slot == HUD_ELEM_MINIMAP)
-        ? "Configure visibility, position, scale, type, rotation, background, radius, and icons."
+        ? menu_text::kHudElemInfoMinimap
         : (slot == HUD_ELEM_PROXIMITY
-            ? "Configure visibility and scale."
+            ? menu_text::kHudElemInfoProximity
             : (slot == HUD_ELEM_TEAMMATE_INFO
-                ? "Configure placement, position, alignment, and scale."
+                ? menu_text::kHudElemInfoTeammateInfo
                 : (isNoVanillaToggle
-                    ? "Configure position, alignment, and scale."
-                    : "Configure visibility, position, and scale.")));
+                    ? menu_text::kHudElemInfoNoToggle
+                    : menu_text::kHudElemInfoDefault)));
 
     void* btn = CreateNativeButtonRowCustomInfo(
-        screen, panel, elemPath, kHudElementSlots[slot].label, &g_openHudElemClickVtable,
+        screen, panel, elemPath, menu_text::kHudElementLabels[slot], &g_openHudElemClickVtable,
         infoText, static_cast<uint64_t>(slot), slot);
     if (btn) {
         g_ui.hudElemSubmenuBtns[slot] = btn;
@@ -2685,8 +2753,8 @@ void* Hook_HudLayoutBackBtnFactoryInvoke(void* capture, void** pPanel, const cha
     void* panel = pPanel ? *pPanel : nullptr;
     const char* elemPath = pElemPath ? *pElemPath : "";
     void* btn = CreateNativeButtonRowCustomInfo(
-        screen, panel, elemPath, "< Back (On-Screen Display)", &g_closeHudElemClickVtable,
-        "Return to On-Screen Display options.");
+        screen, panel, elemPath, menu_text::kBackToOsdLabel, &g_closeHudElemClickVtable,
+        menu_text::kBackToOsdInfo);
     if (btn) {
         g_ui.hudLayoutBackBtn = btn;
         g_ui.hudElemSharedWidgets.push_back(btn);
@@ -2705,8 +2773,8 @@ void* Hook_HudLayoutResetBtnFactoryInvoke(void* capture, void** pPanel, const ch
     void* panel = pPanel ? *pPanel : nullptr;
     const char* elemPath = pElemPath ? *pElemPath : "";
     void* btn = CreateNativeButtonRowCustomInfo(
-        screen, panel, elemPath, "Reset to Default", &g_resetHudLayoutElemClickVtable,
-        "Reset this HUD element to defaults.");
+        screen, panel, elemPath, menu_text::kResetToDefaultLabel, &g_resetHudLayoutElemClickVtable,
+        menu_text::kResetToDefaultInfo);
     if (btn) {
         g_ui.hudLayoutResetBtn = btn;
         g_ui.hudElemSharedWidgets.push_back(btn);
@@ -2738,143 +2806,128 @@ void* Hook_HudLayoutComboFactoryInvoke(void* capture, void** pPanel, const char*
                              ? kPreviewHoverOverview
                              : kPreviewHoverLeave;
 
-    static constexpr const char* kBoolLabels[2] = {"Off", "On"};
-
     switch (kind) {
     case HUD_LAYOUT_COMBO_ENABLED:
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "Custom HUD Positions", kBoolLabels, 2, hl.enabled ? 1u : 0u, kind,
-            "Enable custom HUD anchors, positions, and scales.",
+            menu_text::kHudLayoutEnabledLabel, menu_text::kOffOnLabels.data(), menu_text::kOffOnLabels.size(),
+            hl.enabled ? 1u : 0u, kind,
+            menu_text::kHudLayoutEnabledInfo,
             hoverTag);
         g_ui.hudLayoutEnabledToggle = widget;
         break;
     case HUD_LAYOUT_COMBO_PREVENT_OVERLAP:
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "Prevent Overlap", kBoolLabels, 2, hl.preventOverlap ? 1u : 0u, kind,
-            "Keep HUD elements from overlapping automatically.",
+            menu_text::kHudPreventOverlapLabel, menu_text::kOffOnLabels.data(), menu_text::kOffOnLabels.size(),
+            hl.preventOverlap ? 1u : 0u, kind,
+            menu_text::kHudPreventOverlapInfo,
             hoverTag);
         g_ui.hudLayoutOverlapToggle = widget;
         break;
-    case HUD_LAYOUT_COMBO_PREVIEW_MODE: {
-        const char* labels[HUD_PREVIEW_COUNT]{};
-        for (int i = 0; i < HUD_PREVIEW_COUNT; ++i) labels[i] = kHudPreviewModes[i].label;
+    case HUD_LAYOUT_COMBO_PREVIEW_MODE:
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "Preview", labels, HUD_PREVIEW_COUNT, static_cast<uint8_t>(hl.previewMode), kind,
-            "Choose live HUD preview mode (boxes or actual HUD).",
+            menu_text::kHudPreviewLabel, menu_text::kHudPreviewModeLabels.data(), menu_text::kHudPreviewModeLabels.size(),
+            static_cast<uint8_t>(hl.previewMode), kind,
+            menu_text::kHudPreviewInfo,
             hoverTag);
         g_ui.hudLayoutPreviewCombo = widget;
         break;
-    }
-    case HUD_LAYOUT_COMBO_ANCHOR: {
-        const char* labels[HUD_ANCHOR_COUNT]{};
-        for (int i = 0; i < HUD_ANCHOR_COUNT; ++i) labels[i] = kHudAnchors[i].label;
+    case HUD_LAYOUT_COMBO_ANCHOR:
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "Anchor", labels, HUD_ANCHOR_COUNT, static_cast<uint8_t>(hl.elements[slot].anchor), kind,
-            "Screen anchor for this HUD element.",
+            menu_text::kHudAnchorLabel, menu_text::kHudAnchorLabels.data(), menu_text::kHudAnchorLabels.size(),
+            static_cast<uint8_t>(hl.elements[slot].anchor), kind,
+            menu_text::kHudAnchorInfo,
             hoverTag);
         g_ui.hudLayoutAnchorCombo = widget;
         break;
-    }
     case HUD_LAYOUT_COMBO_ALIGN: {
-        static constexpr const char* kAlignLabels[4] = {"Auto", "Left", "Center", "Right"};
         uint8_t initVal = (hl.elements[slot].align == HUD_ALIGN_CENTER_LINE)
             ? static_cast<uint8_t>(HUD_ALIGN_CENTER)
             : static_cast<uint8_t>(hl.elements[slot].align);
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "Alignment", kAlignLabels, 4, initVal, kind,
-            "Layout alignment (Auto follows anchor).",
+            menu_text::kHudAlignLabel, menu_text::kHudAlignComboLabels.data(), menu_text::kHudAlignComboLabels.size(),
+            initVal, kind,
+            menu_text::kHudAlignInfo,
             hoverTag);
         g_ui.hudLayoutAlignCombo = widget;
         break;
     }
-    case HUD_LAYOUT_COMBO_TIMING_ALIGN: {
-        static constexpr const char* kTimingLabels[5] = {
-            "Auto", "Left", "Center (Space)", "Center (Line)", "Right"
-        };
+    case HUD_LAYOUT_COMBO_TIMING_ALIGN:
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "Alignment", kTimingLabels, 5, TimingAlignToComboIdx(hl.elements[slot].align), kind,
-            "Timing layout alignment (Auto follows anchor).",
+            menu_text::kHudAlignLabel, menu_text::kHudTimingAlignComboLabels.data(), menu_text::kHudTimingAlignComboLabels.size(),
+            TimingAlignToComboIdx(hl.elements[slot].align), kind,
+            menu_text::kHudTimingAlignInfo,
             hoverTag);
         g_ui.hudLayoutTimingAlignCombo = widget;
         break;
-    }
-    case HUD_LAYOUT_COMBO_MIRROR: {
-        const char* labels[HUD_MIRROR_COUNT]{};
-        for (int i = 0; i < HUD_MIRROR_COUNT; ++i) labels[i] = kHudMirrorModes[i].label;
+    case HUD_LAYOUT_COMBO_MIRROR:
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "Mirror", labels, HUD_MIRROR_COUNT, static_cast<uint8_t>(hl.elements[slot].mirror), kind,
-            "Flip icon side (Auto mirrors on right anchors).",
+            menu_text::kHudMirrorLabel, menu_text::kHudMirrorModeLabels.data(), menu_text::kHudMirrorModeLabels.size(),
+            static_cast<uint8_t>(hl.elements[slot].mirror), kind,
+            menu_text::kHudMirrorInfo,
             hoverTag);
         g_ui.hudLayoutMirrorCombo = widget;
         break;
-    }
-    case HUD_LAYOUT_COMBO_TEAMMATE_INFO_MODE: {
-        const char* labels[HUD_TEAMMATE_MODE_COUNT]{};
-        for (int i = 0; i < HUD_TEAMMATE_MODE_COUNT; ++i) labels[i] = kHudTeammateInfoModes[i].label;
+    case HUD_LAYOUT_COMBO_TEAMMATE_INFO_MODE:
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "Teammate Info", labels, HUD_TEAMMATE_MODE_COUNT, static_cast<uint8_t>(hl.teammateInfoMode), kind,
-            "Choose where the teammate status bar is shown.",
+            menu_text::kHudTeammateInfoLabel, menu_text::kHudTeammateInfoModeLabels.data(), menu_text::kHudTeammateInfoModeLabels.size(),
+            static_cast<uint8_t>(hl.teammateInfoMode), kind,
+            menu_text::kHudTeammateInfoInfo,
             hoverTag);
         g_ui.hudLayoutTeammateInfoCombo = widget;
         break;
-    }
-    case HUD_LAYOUT_COMBO_DRIVER_ICON: {
-        const char* labels[HUD_DRIVER_ICON_COUNT]{};
-        for (int i = 0; i < HUD_DRIVER_ICON_COUNT; ++i) labels[i] = kHudDriverIconModes[i].label;
+    case HUD_LAYOUT_COMBO_DRIVER_ICON:
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "Driver Icon", labels, HUD_DRIVER_ICON_COUNT, static_cast<uint8_t>(hl.driverIconMode), kind,
-            "Choose where driver badges appear on each standings row.",
+            menu_text::kHudDriverIconLabel, menu_text::kHudDriverIconModeLabels.data(), menu_text::kHudDriverIconModeLabels.size(),
+            static_cast<uint8_t>(hl.driverIconMode), kind,
+            menu_text::kHudDriverIconInfo,
             hoverTag);
         g_ui.hudLayoutDriverIconCombo = widget;
         break;
-    }
     case HUD_LAYOUT_COMBO_MINIMAP_ICON_AUTO_SCALE:
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "Auto-Scale Icons", kBoolLabels, 2, hl.minimapIconAutoScale ? 1u : 0u, kind,
-            "Scale minimap icons automatically with minimap radius and Full View zoom.",
+            menu_text::kHudMinimapIconAutoScaleLabel, menu_text::kOffOnLabels.data(), menu_text::kOffOnLabels.size(),
+            hl.minimapIconAutoScale ? 1u : 0u, kind,
+            menu_text::kHudMinimapIconAutoScaleInfo,
             hoverTag);
         g_ui.hudLayoutMinimapIconAutoScaleToggle = widget;
         break;
-    case HUD_LAYOUT_COMBO_MINIMAP_TYPE: {
-        const char* labels[HUD_MINIMAP_TYPE_COUNT]{};
-        for (int i = 0; i < HUD_MINIMAP_TYPE_COUNT; ++i) labels[i] = kHudMinimapTypes[i].label;
+    case HUD_LAYOUT_COMBO_MINIMAP_TYPE:
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "Minimap Type", labels, HUD_MINIMAP_TYPE_COUNT, static_cast<uint8_t>(hl.minimapType), kind,
-            "Choose minimap shape and view mode.",
+            menu_text::kHudMinimapTypeLabel, menu_text::kHudMinimapTypeLabels.data(), menu_text::kHudMinimapTypeLabels.size(),
+            static_cast<uint8_t>(hl.minimapType), kind,
+            menu_text::kHudMinimapTypeInfo,
             hoverTag);
         g_ui.hudLayoutMinimapTypeCombo = widget;
         break;
-    }
     case HUD_LAYOUT_COMBO_MINIMAP_AUTO_ROTATE:
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "Auto Rotate", kBoolLabels, 2, hl.minimapAutoRotate ? 1u : 0u, kind,
-            "Rotate the minimap with your car heading. Turn off for a fixed map.",
+            menu_text::kHudMinimapAutoRotateLabel, menu_text::kOffOnLabels.data(), menu_text::kOffOnLabels.size(),
+            hl.minimapAutoRotate ? 1u : 0u, kind,
+            menu_text::kHudMinimapAutoRotateInfo,
             hoverTag);
         g_ui.hudLayoutMinimapAutoRotateToggle = widget;
         break;
-    case HUD_LAYOUT_COMBO_CURVE_MODE: {
-        const char* labels[HUD_CURVE_COUNT]{};
-        for (int i = 0; i < HUD_CURVE_COUNT; ++i) labels[i] = kHudCurveModes[i].label;
+    case HUD_LAYOUT_COMBO_CURVE_MODE:
         widget = CreateNativeComboU8Row(
             screen, panel, elemPath, rowElem,
-            "HUD Curve", labels, HUD_CURVE_COUNT, static_cast<uint8_t>(GetSettings().hudCurveMode), kind,
-            "Apply a curved visor or 3D angled cockpit effect to the in-race HUD.",
+            menu_text::kHudCurveLabel, menu_text::kHudCurveModeLabels.data(), menu_text::kHudCurveModeLabels.size(),
+            static_cast<uint8_t>(GetSettings().hudCurveMode), kind,
+            menu_text::kHudCurveInfo,
             hoverTag);
         g_ui.hudCurveCombo = widget;
         break;
-    }
     }
 
     if (isGlobalOsdRow) {
@@ -2969,8 +3022,8 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
         desc.maxVal = kHudScaleMaxPct;
         desc.step   = kHudScaleStepPct;
         desc.formatter.vtable = &g_hudScaleFormatterVtable;
-        label    = "Global HUD Scale";
-        infoText = "Scale all HUD elements uniformly (50% to 150%).";
+        label    = menu_text::kHudGlobalScaleLabel;
+        infoText = menu_text::kHudGlobalScaleInfo;
         initVal  = hl.globalScalePct;
         break;
     case HUD_LAYOUT_SLIDER_SAFE_WIDTH:
@@ -2978,8 +3031,8 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
         desc.maxVal = kHudSafeZoneMaxPct;
         desc.step   = kHudSafeZoneStepPct;
         desc.formatter.vtable = &g_hudScaleFormatterVtable;
-        label    = "Safe Zone Width";
-        infoText = "Inset horizontal HUD edges (50% to 100%).";
+        label    = menu_text::kHudSafeZoneWidthLabel;
+        infoText = menu_text::kHudSafeZoneWidthInfo;
         initVal  = hl.safeZoneWidthPct;
         break;
     case HUD_LAYOUT_SLIDER_SAFE_HEIGHT:
@@ -2987,8 +3040,8 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
         desc.maxVal = kHudSafeZoneMaxPct;
         desc.step   = kHudSafeZoneStepPct;
         desc.formatter.vtable = &g_hudScaleFormatterVtable;
-        label    = "Safe Zone Height";
-        infoText = "Inset vertical HUD edges (70% to 100%).";
+        label    = menu_text::kHudSafeZoneHeightLabel;
+        infoText = menu_text::kHudSafeZoneHeightInfo;
         initVal  = hl.safeZoneHeightPct;
         break;
     case HUD_LAYOUT_SLIDER_POS_X: {
@@ -2998,8 +3051,8 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
         desc.maxVal = maxX;
         desc.step   = kHudPosStepUnits;
         desc.formatter.vtable = &g_hudPosFormatterVtable;
-        label    = "Position X";
-        infoText = "Horizontal offset from anchor.";
+        label    = menu_text::kHudPosXLabel;
+        infoText = menu_text::kHudPosXInfo;
         initVal  = std::clamp(hl.elements[slot].x, minX, maxX);
         break;
     }
@@ -3010,8 +3063,8 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
         desc.maxVal = maxY;
         desc.step   = kHudPosStepUnits;
         desc.formatter.vtable = &g_hudPosFormatterVtable;
-        label    = "Position Y";
-        infoText = "Vertical offset from anchor.";
+        label    = menu_text::kHudPosYLabel;
+        infoText = menu_text::kHudPosYInfo;
         initVal  = std::clamp(hl.elements[slot].y, minY, maxY);
         break;
     }
@@ -3020,8 +3073,8 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
         desc.maxVal = kHudScaleMaxPct;
         desc.step   = kHudScaleStepPct;
         desc.formatter.vtable = &g_hudScaleFormatterVtable;
-        label    = "Element Scale";
-        infoText = "Scale this HUD element (50% to 150%).";
+        label    = menu_text::kHudElemScaleLabel;
+        infoText = menu_text::kHudElemScaleInfo;
         initVal  = hl.elements[slot].scalePct;
         break;
     case HUD_LAYOUT_SLIDER_MINIMAP_RADIUS:
@@ -3029,8 +3082,8 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
         desc.maxVal = kHudMinimapRadiusMaxPct;
         desc.step   = kHudMinimapRadiusStepPct;
         desc.formatter.vtable = &g_hudScaleFormatterVtable;
-        label    = "Radius";
-        infoText = "Minimap view range (100% to 500%).";
+        label    = menu_text::kHudMinimapRadiusLabel;
+        infoText = menu_text::kHudMinimapRadiusInfo;
         initVal  = hl.minimapRadiusPct;
         break;
     case HUD_LAYOUT_SLIDER_MINIMAP_ICON_SIZE:
@@ -3038,8 +3091,8 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
         desc.maxVal = kHudMinimapIconSizeMaxPct;
         desc.step   = kHudMinimapIconSizeStepPct;
         desc.formatter.vtable = &g_hudScaleFormatterVtable;
-        label    = "Icon Size";
-        infoText = "Scale minimap car and track icons (25% to 200%).";
+        label    = menu_text::kHudMinimapIconSizeLabel;
+        infoText = menu_text::kHudMinimapIconSizeInfo;
         initVal  = hl.minimapIconSizePct;
         break;
     case HUD_LAYOUT_SLIDER_MINIMAP_BG_OPACITY:
@@ -3047,8 +3100,8 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
         desc.maxVal = kHudMinimapBgOpacityMaxPct;
         desc.step   = kHudMinimapBgOpacityStepPct;
         desc.formatter.vtable = &g_hudScaleFormatterVtable;
-        label    = "Background Opacity";
-        infoText = "Opacity of the minimap background (0% to 100%).";
+        label    = menu_text::kHudMinimapBgOpacityLabel;
+        infoText = menu_text::kHudMinimapBgOpacityInfo;
         initVal  = hl.minimapBgOpacityPct;
         break;
     case HUD_LAYOUT_SLIDER_CURVE_STRENGTH:
@@ -3056,8 +3109,8 @@ void* Hook_HudLayoutSliderFactoryInvoke(void* capture, void** pPanel, const char
         desc.maxVal = kHudCurveStrengthMax;
         desc.step   = kHudCurveStrengthStep;
         desc.formatter.vtable = &g_hudScaleFormatterVtable;
-        label    = "Curve Strength";
-        infoText = "Adjust the intensity of the HUD curve effect (0% to 100%).";
+        label    = menu_text::kHudCurveStrengthLabel;
+        infoText = menu_text::kHudCurveStrengthInfo;
         initVal  = GetSettings().hudCurveStrengthPct;
         break;
     }
@@ -3201,7 +3254,7 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
 
     g_ui.Reset(screen);
     InstallGameplayVtableHook(screen);
-    g_ui.expectedGameplayCount = rowCount + 2;
+    g_ui.expectedGameplayCount = rowCount + 3;
     SnapshotSavedFovs();
     ResetOptionsComboUiForScreen(screen);
     ResetHudLayoutPreviewForScreen(screen);
@@ -3232,6 +3285,11 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
     autosaveSettingsFn.vtable = &g_autosaveSettingsFactoryVtable;
     autosaveSettingsFn.capture[0] = reinterpret_cast<uint64_t>(screen);
     fnAddWidget(cfg, kTabIdxGameplay, kWidgetTypeCombo, &autosaveSettingsFn);
+
+    CmuiFunc collisionFixFn{};
+    collisionFixFn.vtable = &g_collisionFixFactoryVtable;
+    collisionFixFn.capture[0] = reinterpret_cast<uint64_t>(screen);
+    fnAddWidget(cfg, kTabIdxGameplay, kWidgetTypeCombo, &collisionFixFn);
 
     CmuiFunc backFn{};
     backFn.vtable = &g_backBtnFactoryVtable;
@@ -3324,10 +3382,9 @@ void InjectGameplayFovSubmenuIntoConfig(SmartScreenConfig* cfg, void* screen) {
 
         {
             EngineUiString label{};
-            constexpr const char kRotLabel[] = "Rotation";
-            static_assert(sizeof(kRotLabel) <= sizeof(label.buf), "Label must fit inline SSO buffer (<16 chars)");
-            std::memcpy(label.buf, kRotLabel, sizeof(kRotLabel));
-            label.size = sizeof(kRotLabel) - 1;
+            static_assert(sizeof(menu_text::kHudMotionRollLabel) <= sizeof(label.buf), "Label must fit inline SSO buffer (<16 chars)");
+            std::memcpy(label.buf, menu_text::kHudMotionRollLabel, sizeof(menu_text::kHudMotionRollLabel));
+            label.size = sizeof(menu_text::kHudMotionRollLabel) - 1;
             label.cap = 15;
 
             CmuiFunc onChanged{};
@@ -3554,6 +3611,7 @@ void SaveAllModGameplaySettings() {
     SaveHudLayoutToIni();
     SavePauseWhileUnfocusedToIni(GetSettings().pauseWhileUnfocused);
     SaveAutosaveSettingsToIni(GetSettings().autosaveSettings);
+    SaveCollisionFixPresetToIni(GetSettings().collisionFix.preset);
     SnapshotSavedFovs();
     SyncSlidersFromSettings();
 }
@@ -3710,6 +3768,7 @@ void Hook_OnBack(void* capture) {
         GetSettings().pauseWhileUnfocused = g_ui.savedPauseWhileUnfocused;
         NotifyPauseWhileUnfocusedChanged(GetSettings().pauseWhileUnfocused);
         GetSettings().autosaveSettings = g_ui.savedAutosaveSettings;
+        GetSettings().collisionFix.preset = g_ui.savedCollisionFixPreset;
     }
     fnOrigBack(capture);
 }
@@ -3740,6 +3799,8 @@ void Hook_OnRestoreDefaults(void* capture) {
     SavePauseWhileUnfocusedToIni(true);
     GetSettings().autosaveSettings = false;
     SaveAutosaveSettingsToIni(false);
+    GetSettings().collisionFix.preset = COLLISION_FIX_VANILLA;
+    SaveCollisionFixPresetToIni(COLLISION_FIX_VANILLA);
     SnapshotSavedFovs();
     SyncSlidersFromSettings();
     auto fnOrigRestore = reinterpret_cast<FnVoidCapture>(g_exeBase + kRvaOrigOnRestoreDefaults);
@@ -3816,6 +3877,12 @@ bool InstallGameplayFovMenuHooks(uintptr_t exeBase) {
     };
     g_autosaveSettingsFactoryVtable = {
         reinterpret_cast<void*>(&Hook_AutosaveSettingsFactoryInvoke),
+        origCopyQword,
+        origCopyQword,
+        origNoop
+    };
+    g_collisionFixFactoryVtable = {
+        reinterpret_cast<void*>(&Hook_CollisionFixFactoryInvoke),
         origCopyQword,
         origCopyQword,
         origNoop

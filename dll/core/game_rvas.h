@@ -381,4 +381,28 @@ inline constexpr uintptr_t kRvaRenderProxySetFlag         = 0x00AA2080;
 inline constexpr uintptr_t kRvaEventMgrVTable             = 0x0155F8A8;
 inline constexpr uintptr_t kRvaThreadSafeEventMgrVTable   = 0x0155F8F0;
 
+// ----------------------------------------------------------------------------
+// Vehicle Collision Assistance / Contact Dispatch (.udata / .rdata / .srdata)
+// ----------------------------------------------------------------------------
+inline constexpr uintptr_t kRvaAiServiceUpdate            = 0x0011AD30; // void(void* aiSvc, float dt) AIService vtable [39] (calls 0x11B700)
+inline constexpr uintptr_t kRvaFnContactDispatch          = 0x005310C0; // void(Contact* c) contact pre-solve dispatch
+inline constexpr uintptr_t kRvaVehicleControlUpdate       = 0x0075E080; // void(void* vcs, float dt) VehicleControlService vtable [37] (writes p8+0x26D4)
+inline constexpr uintptr_t kRvaPhysicsSolverSolve         = 0x00C7A200; // int(void* solver, void* island, float dt)
+inline constexpr uintptr_t kRvaAiServiceVTable            = 0x0148A668; // AIService vtable sanity check
+inline constexpr uintptr_t kRvaGameServicesVTable         = 0x014A87A0; // GameServices vtable sanity check
+inline constexpr uintptr_t kRvaGridVehicleComponentVTable = 0x014F22D0; // GridVehicleComponent vtable ([+0xC8]=GameVehicle*)
+inline constexpr uintptr_t kRvaGameModuleVTable           = 0x014F5C08; // GameModule vtable sanity check
+inline constexpr uintptr_t kRvaAiConfigParamVTable        = 0x0150AC50; // AIConfigParam vtable (entry +0x00)
+inline constexpr uintptr_t kRvaAiConfigVTable             = 0x0150DDA0; // AIConfig primary vtable (0x2ED entries at +0x18, stride 0x28)
+inline constexpr uintptr_t kRvaVehicleControlSvcVTable    = 0x0151A6D0; // VehicleControlService primary vtable (43 slots [0..42], at GameModule+0x160)
+inline constexpr uintptr_t kRvaPhysicsSolverVTable        = 0x01828580; // Solver vtable (32 slots [0..31], [7]=Solve)
+inline constexpr uintptr_t kRvaPhysicsRigidBodyVTable     = 0x01828650; // RigidBody vtable sanity check
+inline constexpr uintptr_t kRvaSrAiAntiSlideGripOutward   = 0x01A0B374; // .srdata float (vanilla 0.10f), outward slip boost read at 0x11B958
+inline constexpr uintptr_t kRvaSrAiAntiSlideGripInward    = 0x01A0B378; // .srdata float (vanilla 0.05f), inward slip boost read at 0x11B962
+inline constexpr uintptr_t kRvaSrLastContactPtr           = 0x01A7BDB0; // Last Contact* deduplicated by 0x5310C0
+inline constexpr uintptr_t kRvaSrContactDispatchTable     = 0x01A7BDD0; // 2x fn* -> 0x5310C0 (car-vs-car / car-vs-world)
+inline constexpr uintptr_t kRvaSrCollisionAssistance      = 0x01A7BE00; // 0x5C-byte struct loaded by 0x532420
+inline constexpr uintptr_t kRvaSrVehicleManagerRoot       = 0x01A92A90; // .srdata ptr -> +0x20 GameServices -> +0x100 GameModule -> +0x280 AIService
+inline constexpr uintptr_t kRvaSrAiPhysicsLod2Hz          = 0x01A9D8D4; // .srdata float (vanilla 300.0f), AI LOD2 Hz read at 0x7B1A18/0x7B1A63
+
 } // namespace glmod

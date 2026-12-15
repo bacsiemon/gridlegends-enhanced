@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace glmod {
@@ -20,20 +21,18 @@ enum CameraSlot : int {
 struct CameraSlotInfo {
     const char* iniKey;
     const char* lngKey;
-    const char* fallbackLabel;
-    const char* infoText;
     float vanillaDefaultDeg;
     float sliderDefaultDeg;
 };
 
 inline constexpr std::array<CameraSlotInfo, CAM_COUNT> kCameraSlots = {{
-    {"Bumper",    "lng_bumper_camera",    "Bumper",     "Controls the Field of View angle for the Bumper camera.",     80.0f, 80.0f},
-    {"Bonnet",    "lng_bonnet_camera",    "Bonnet",     "Controls the Field of View angle for the Bonnet camera.",     80.0f, 80.0f},
-    {"Dash",      "lng_dash_camera",      "Dash",       "Controls the Field of View angle for the Dash camera.",       80.0f, 80.0f},
-    {"Pillar",    "lng_pillar_camera",    "Pillar",     "Controls the Field of View angle for the Pillar camera.",     80.0f, 80.0f},
-    {"Cockpit",   "lng_cockpit_camera",   "Cockpit",    "Controls the Field of View angle for the Cockpit camera.",    75.0f, 75.0f},
-    {"NearChase", "lng_nearchase_camera", "Near Chase", "Controls the Field of View angle for the Near Chase camera.", 80.0f, 80.0f},
-    {"FarChase",  "lng_farchase_camera",  "Far Chase",  "Controls the Field of View angle for the Far Chase camera.",  80.0f, 80.0f},
+    {"Bumper",    "lng_bumper_camera",    80.0f, 80.0f},
+    {"Bonnet",    "lng_bonnet_camera",    80.0f, 80.0f},
+    {"Dash",      "lng_dash_camera",      80.0f, 80.0f},
+    {"Pillar",    "lng_pillar_camera",    80.0f, 80.0f},
+    {"Cockpit",   "lng_cockpit_camera",   75.0f, 75.0f},
+    {"NearChase", "lng_nearchase_camera", 80.0f, 80.0f},
+    {"FarChase",  "lng_farchase_camera",  80.0f, 80.0f},
 }};
 
 inline constexpr float kFovMinDeg = 30.0f;
@@ -50,8 +49,6 @@ enum HudMotionSlot : int {
 
 struct HudMotionSlotInfo {
     const char* iniKey;
-    const char* label;
-    const char* infoText;
     float defaultVal;
 };
 
@@ -75,10 +72,10 @@ inline constexpr float kHudCurveStrengthStep = 5.0f;
 inline constexpr float kHudCurveStrengthDefault = 50.0f;
 
 inline constexpr std::array<HudMotionSlotInfo, HUD_MOTION_COUNT> kHudMotionSlots = {{
-    {"Motion2DHorizontal", "2D Horizontal",  "Horizontal cornering sway of the HUD.", kHudMotionDefault},
-    {"Motion2DVertical",   "2D Vertical",    "Vertical bump and braking dip of the HUD.", kHudMotionDefault},
-    {"Motion3D",           "3D Motion",      "Acceleration and braking depth kick of the HUD.", kHudMotionDefault},
-    {"SpeedZoomOut",       "Speed Zoom Out", "Gradual HUD zoom-out at high speed.", kHudMotionDefault},
+    {"Motion2DHorizontal", kHudMotionDefault},
+    {"Motion2DVertical",   kHudMotionDefault},
+    {"Motion3D",           kHudMotionDefault},
+    {"SpeedZoomOut",       kHudMotionDefault},
 }};
 
 enum HudAnchor : uint8_t {
@@ -93,27 +90,22 @@ enum HudAnchor : uint8_t {
     HUD_ANCHOR_COUNT = 8
 };
 
-struct HudOptionInfo {
-    const char* iniName;
-    const char* label;
-};
-
-inline constexpr std::array<HudOptionInfo, HUD_ANCHOR_COUNT> kHudAnchors = {{
-    {"TopLeft",      "Top Left"},
-    {"TopCenter",    "Top Center"},
-    {"TopRight",     "Top Right"},
-    {"CenterLeft",   "Center Left"},
-    {"CenterRight",  "Center Right"},
-    {"BottomLeft",   "Bottom Left"},
-    {"BottomCenter", "Bottom Center"},
-    {"BottomRight",  "Bottom Right"},
+inline constexpr std::array<const char*, HUD_ANCHOR_COUNT> kHudAnchorIniNames = {{
+    "TopLeft",
+    "TopCenter",
+    "TopRight",
+    "CenterLeft",
+    "CenterRight",
+    "BottomLeft",
+    "BottomCenter",
+    "BottomRight",
 }};
 
-inline constexpr std::array<HudOptionInfo, HUD_CURVE_COUNT> kHudCurveModes = {{
-    {"Off",       "Off"},
-    {"Spherical", "Spherical"},
-    {"Visor",     "Visor"},
-    {"Angled",    "Angled"},
+inline constexpr std::array<const char*, HUD_CURVE_COUNT> kHudCurveModeIniNames = {{
+    "Off",
+    "Spherical",
+    "Visor",
+    "Angled",
 }};
 
 enum HudContentAlign : uint8_t {
@@ -125,12 +117,12 @@ enum HudContentAlign : uint8_t {
     HUD_ALIGN_COUNT = 5
 };
 
-inline constexpr std::array<HudOptionInfo, HUD_ALIGN_COUNT> kHudContentAligns = {{
-    {"Auto",       "Auto"},
-    {"Left",       "Left"},
-    {"Center",     "Center"},
-    {"Right",      "Right"},
-    {"CenterLine", "Center (Line)"},
+inline constexpr std::array<const char*, HUD_ALIGN_COUNT> kHudContentAlignIniNames = {{
+    "Auto",
+    "Left",
+    "Center",
+    "Right",
+    "CenterLine",
 }};
 
 enum HudMirrorMode : uint8_t {
@@ -140,10 +132,10 @@ enum HudMirrorMode : uint8_t {
     HUD_MIRROR_COUNT = 3
 };
 
-inline constexpr std::array<HudOptionInfo, HUD_MIRROR_COUNT> kHudMirrorModes = {{
-    {"Auto", "Auto"},
-    {"Off",  "Off"},
-    {"On",   "On"},
+inline constexpr std::array<const char*, HUD_MIRROR_COUNT> kHudMirrorModeIniNames = {{
+    "Auto",
+    "Off",
+    "On",
 }};
 
 enum HudTeammateInfoMode : uint8_t {
@@ -154,11 +146,11 @@ enum HudTeammateInfoMode : uint8_t {
     HUD_TEAMMATE_MODE_COUNT = 4
 };
 
-inline constexpr std::array<HudOptionInfo, HUD_TEAMMATE_MODE_COUNT> kHudTeammateInfoModes = {{
-    {"BelowControls",      "Below D-pad Controls"},
-    {"UnderRacePositions", "Under Race Positions"},
-    {"Floating",           "Floating"},
-    {"Off",                "Off"},
+inline constexpr std::array<const char*, HUD_TEAMMATE_MODE_COUNT> kHudTeammateInfoModeIniNames = {{
+    "BelowControls",
+    "UnderRacePositions",
+    "Floating",
+    "Off",
 }};
 
 enum HudDriverIconMode : uint8_t {
@@ -170,12 +162,12 @@ enum HudDriverIconMode : uint8_t {
     HUD_DRIVER_ICON_COUNT       = 5
 };
 
-inline constexpr std::array<HudOptionInfo, HUD_DRIVER_ICON_COUNT> kHudDriverIconModes = {{
-    {"Default",    "Default"},
-    {"Hanging",    "Hanging"},
-    {"BeforeName", "Before Name"},
-    {"AfterName",  "After Name"},
-    {"AfterGap",   "After Gap"},
+inline constexpr std::array<const char*, HUD_DRIVER_ICON_COUNT> kHudDriverIconModeIniNames = {{
+    "Default",
+    "Hanging",
+    "BeforeName",
+    "AfterName",
+    "AfterGap",
 }};
 
 inline constexpr bool HudDriverIconIsInsideRow(HudDriverIconMode mode) {
@@ -253,14 +245,14 @@ inline constexpr bool HudPreviewUsesActualHud(HudPreviewMode m) {
            m == HUD_PREVIEW_BOTH_ACTUAL;
 }
 
-inline constexpr std::array<HudOptionInfo, HUD_PREVIEW_COUNT> kHudPreviewModes = {{
-    {"Panel",            "Panel (Boxes)"},
-    {"PanelActual",      "Panel (Actual HUD)"},
-    {"FullScreen",       "Full-Screen (Boxes)"},
-    {"FullScreenActual", "Full-Screen (Actual HUD)"},
-    {"Both",             "Both (Boxes)"},
-    {"BothActual",       "Both (Actual HUD)"},
-    {"Off",              "Off"},
+inline constexpr std::array<const char*, HUD_PREVIEW_COUNT> kHudPreviewModeIniNames = {{
+    "Panel",
+    "PanelActual",
+    "FullScreen",
+    "FullScreenActual",
+    "Both",
+    "BothActual",
+    "Off",
 }};
 
 enum HudElementSlot : uint8_t {
@@ -282,8 +274,6 @@ enum HudElementSlot : uint8_t {
 
 struct HudElementSlotInfo {
     const char* iniKey;
-    const char* label;
-    const char* shortTag;
     HudAnchor defaultAnchor;
     float defaultX;      // Vertical-aspect units (100 = screen height)
     float defaultY;      // Vertical-aspect units (100 = screen height)
@@ -295,19 +285,19 @@ struct HudElementSlotInfo {
 };
 
 inline constexpr std::array<HudElementSlotInfo, HUD_ELEM_COUNT> kHudElementSlots = {{
-    {"Speedometer",      "Speedometer",       "SPD",   HUD_ANCHOR_BOTTOM_RIGHT, 10.0f,  6.5f, 270.0f, 252.0f,   0.0f,   0.0f, false},
-    {"MiniMap",          "Mini Map",          "MAP",   HUD_ANCHOR_BOTTOM_LEFT,   8.0f, 18.5f, 256.0f, 256.0f,   0.0f,   0.0f, false},
-    {"RacePositions",    "Race Positions",    "POS",   HUD_ANCHOR_TOP_LEFT,      6.5f,  9.0f, 380.0f, 256.0f, -40.0f,   0.0f, false},
-    {"Timing",           "Timing",            "TIME",  HUD_ANCHOR_TOP_RIGHT,    10.5f,  9.0f, 350.0f, 202.0f,   0.0f,   0.0f, false},
-    {"Proximity",        "Proximity",         "PROX",  HUD_ANCHOR_TOP_CENTER,    0.0f,  5.0f, 260.0f,  60.0f,   0.0f,   0.0f, false},
-    {"FlashbackCounter", "Flashback Counter", "FB",    HUD_ANCHOR_BOTTOM_LEFT,  10.0f,  9.5f,  80.0f,  32.0f,   0.0f,   0.0f, false},
-    {"TeammateControls", "Teammate Controls", "TEAM",  HUD_ANCHOR_BOTTOM_LEFT,  34.0f,  9.5f, 300.0f, 184.0f,   0.0f,   0.0f, false},
-    {"DriftScore",       "Drift Score",       "DRIFT", HUD_ANCHOR_TOP_CENTER,    0.0f, 13.0f, 320.0f, 222.0f, 800.0f, 140.0f, true },
-    {"Objectives",       "Objectives",        "OBJ",   HUD_ANCHOR_CENTER_LEFT,  10.0f, -7.5f, 320.0f, 152.0f,   0.0f,   0.0f, false},
-    {"Racecraft",        "Racecraft Feed",    "RC",    HUD_ANCHOR_TOP_CENTER,    0.0f, 12.0f, 280.0f,  92.0f,   0.0f,   0.0f, false},
-    {"BankedRacecraft",  "Banked Racecraft",  "BANK",  HUD_ANCHOR_TOP_RIGHT,    10.5f, 33.0f, 120.0f,  36.0f,   0.0f,   0.0f, false},
-    {"Messages",         "Messages",          "MSG",   HUD_ANCHOR_TOP_CENTER,    0.0f, 24.0f, 480.0f,  60.0f,   0.0f,   0.0f, false},
-    {"TeammateInfo",     "Teammate Info",     "TMI",   HUD_ANCHOR_BOTTOM_LEFT,  34.0f,  9.5f, 300.0f,  36.0f,   0.0f,   0.0f, false},
+    {"Speedometer",      HUD_ANCHOR_BOTTOM_RIGHT, 10.0f,  6.5f, 270.0f, 252.0f,   0.0f,   0.0f, false},
+    {"MiniMap",          HUD_ANCHOR_BOTTOM_LEFT,   8.0f, 18.5f, 256.0f, 256.0f,   0.0f,   0.0f, false},
+    {"RacePositions",    HUD_ANCHOR_TOP_LEFT,      6.5f,  9.0f, 380.0f, 256.0f, -40.0f,   0.0f, false},
+    {"Timing",           HUD_ANCHOR_TOP_RIGHT,    10.5f,  9.0f, 350.0f, 202.0f,   0.0f,   0.0f, false},
+    {"Proximity",        HUD_ANCHOR_TOP_CENTER,    0.0f,  5.0f, 260.0f,  60.0f,   0.0f,   0.0f, false},
+    {"FlashbackCounter", HUD_ANCHOR_BOTTOM_LEFT,  10.0f,  9.5f,  80.0f,  32.0f,   0.0f,   0.0f, false},
+    {"TeammateControls", HUD_ANCHOR_BOTTOM_LEFT,  34.0f,  9.5f, 300.0f, 184.0f,   0.0f,   0.0f, false},
+    {"DriftScore",       HUD_ANCHOR_TOP_CENTER,    0.0f, 13.0f, 320.0f, 222.0f, 800.0f, 140.0f, true },
+    {"Objectives",       HUD_ANCHOR_CENTER_LEFT,  10.0f, -7.5f, 320.0f, 152.0f,   0.0f,   0.0f, false},
+    {"Racecraft",        HUD_ANCHOR_TOP_CENTER,    0.0f, 12.0f, 280.0f,  92.0f,   0.0f,   0.0f, false},
+    {"BankedRacecraft",  HUD_ANCHOR_TOP_RIGHT,    10.5f, 33.0f, 120.0f,  36.0f,   0.0f,   0.0f, false},
+    {"Messages",         HUD_ANCHOR_TOP_CENTER,    0.0f, 24.0f, 480.0f,  60.0f,   0.0f,   0.0f, false},
+    {"TeammateInfo",     HUD_ANCHOR_BOTTOM_LEFT,  34.0f,  9.5f, 300.0f,  36.0f,   0.0f,   0.0f, false},
 }};
 
 inline constexpr float kHudScaleMinPct          = 50.0f;
@@ -341,11 +331,11 @@ enum HudMinimapType : uint8_t {
     HUD_MINIMAP_TYPE_COUNT           = 4
 };
 
-inline constexpr std::array<HudOptionInfo, HUD_MINIMAP_TYPE_COUNT> kHudMinimapTypes = {{
-    {"Default",        "Default"},
-    {"CircleExpanded", "Circle Expanded"},
-    {"Square",         "Square"},
-    {"FullView",       "Full View (Gran Turismo)"},
+inline constexpr std::array<const char*, HUD_MINIMAP_TYPE_COUNT> kHudMinimapTypeIniNames = {{
+    "Default",
+    "CircleExpanded",
+    "Square",
+    "FullView",
 }};
 
 inline constexpr HudMinimapType kHudMinimapTypeDefault       = HUD_MINIMAP_TYPE_DEFAULT;
@@ -509,6 +499,78 @@ inline void HudSlotEffectiveNominalBox(
     if (outContentOffY) *outContentOffY = oy;
 }
 
+enum CollisionFixPreset : uint8_t {
+    COLLISION_FIX_VANILLA      = 0,
+    COLLISION_FIX_FAIR         = 1,
+    COLLISION_FIX_RAW_PHYSICS  = 2,
+    COLLISION_FIX_CUSTOM       = 3,
+    COLLISION_FIX_PRESET_COUNT = 4
+};
+
+inline constexpr std::array<const char*, COLLISION_FIX_PRESET_COUNT> kCollisionFixPresetIniNames = {{
+    "Vanilla",
+    "Fair",
+    "RawPhysics",
+    "Custom",
+}};
+
+struct CollisionFixSettings {
+    CollisionFixPreset preset = COLLISION_FIX_VANILLA;
+    bool logChanges = true;
+    bool logContacts = false;
+    bool forceSymmetricScales = false;
+    bool bypassNormalRewrite = false;
+    std::optional<bool>  enableComInterp;
+    std::optional<bool>  enableUpDirResolve;
+    std::optional<bool>  enableAiVsAi;
+    std::optional<bool>  vehVsVehFrictionless;
+    std::optional<float> comInterpAIMin;
+    std::optional<float> comInterpAIMax;
+    std::optional<float> comInterpHumanMin;
+    std::optional<float> comInterpHumanMax;
+    std::optional<float> upDirInterp;
+    std::optional<float> absTriggerSpeed;
+    std::optional<float> relTriggerSpeed;
+    std::optional<float> minMassScale;
+    std::optional<float> maxMassScale;
+    std::optional<float> minInertiaScale;
+    std::optional<float> maxInertiaScale;
+    std::optional<float> minAngle;
+    std::optional<float> maxAngle;
+    std::optional<float> minDistance;
+    std::optional<float> maxDistance;
+    std::optional<float> minVelocityToContactDelta;
+    std::optional<float> wheelToWheelFriction;
+    std::optional<float> wheelToWheelMultiple;
+    std::optional<float> wheelToWheelMaxImpulse;
+    std::optional<float> aiBiasingPercentage;
+    std::optional<bool>  enableDullAngularEffect;
+    std::optional<float> maxInertiaScaleDullAngularEffect;
+    std::optional<bool>  disableAiAntiSlideGrip;
+    std::optional<float> aiAntiSlideGripOutward;
+    std::optional<float> aiAntiSlideGripInward;
+    std::optional<bool>  disableAiGripMultipliers;
+    std::optional<bool>  equalizeAiPower;
+    std::optional<bool>  equalizeAiPlayerContact;
+    std::optional<bool>  disableAiBarge;
+    std::optional<float> aiContactPlayerMergeFactor;
+    std::optional<float> aiAlongsidePlayerMult;
+    std::optional<float> aiCollisionOffsetMergeFactor; // [127] ovOffsetMergeFactorForCollision (vanilla 4.0)
+    std::optional<float> aiOffsetPowerMultiplier;      // [24]  tgOffsetPowerMultiplier (vanilla 1.4)
+    std::optional<float> aiSteerAngVelFactor;          // [601] stAngVelFactor (vanilla -0.4)
+    std::optional<float> aiSteerAngleFactorMax;        // [604] stAngleFactorMax (vanilla 2.7)
+    std::optional<float> aiSteerSlideFactor;           // [607] stSlideFactor (vanilla 0.5)
+    std::optional<bool>  disableAiAggression;          // [408] aggressionSystemEnabled, [483] daAggressionSystemEnabled
+    std::optional<bool>  disableAiAssists;             // [736..738] assistsABS, assistsATC, assistsESP -> 0.0
+    std::optional<float> aiAssistAbs;                  // [736] assistsABS (0.0..1.0)
+    std::optional<float> aiAssistAtc;                  // [737] assistsATC (0.0..1.0)
+    std::optional<float> aiAssistEsp;                  // [738] assistsESP (0.0..1.0)
+    std::optional<float> aiTcLevel;                    // [640..641] tcMinLevel & tcMaxLevel (vanilla 1.0)
+    std::optional<int>   aiCollisionReactionDelayMs;   // Post-impact window (ms) suspending AI 0ms counter-steer & TC
+    std::optional<bool>  forceAiFullPhysicsLod;        // Writes .srdata 0x1A9D8D4 (300->960 Hz) so AI runs 960 Hz instead of 300 Hz LOD2
+    std::optional<bool>  equalizeAiSteeringClamp;      // Sets AI VehiclePhysics p8+0x26D4 = 1 (same high-speed steering lock & slew limit into Yaw-Assist as player)
+};
+
 struct ModSettings {
     // [General]
     bool enabled = true;
@@ -533,12 +595,16 @@ struct ModSettings {
 
     // [HUDLayout] customizable HUD element anchors, positions, and scales
     HudLayoutSettings hudLayout{};
+
+    // [CollisionFix] AI vehicle collision & recovery equalizer
+    CollisionFixSettings collisionFix{};
 };
 
 ModSettings& GetSettings();
 std::wstring GetGameDirectory();
 
 bool LoadSettingsFromIni();
+bool ReloadCollisionFixSettingsFromIni();
 bool SaveCameraFovToIni(int slot, float deg);
 bool SaveAllCameraFovsToIni();
 bool SaveAllHudMotionToIni();
@@ -547,5 +613,6 @@ bool SaveHudLayoutToIni();
 bool SaveSkipIntroToIni(bool skipIntro);
 bool SavePauseWhileUnfocusedToIni(bool pauseWhileUnfocused);
 bool SaveAutosaveSettingsToIni(bool autosaveSettings);
+bool SaveCollisionFixPresetToIni(CollisionFixPreset preset);
 
 } // namespace glmod

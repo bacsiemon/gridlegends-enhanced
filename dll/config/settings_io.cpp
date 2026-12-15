@@ -91,10 +91,23 @@ float SanitizeHudCurveStrengthPct(float v) {
     return SanitizeSteppedFloat(v, kHudCurveStrengthMin, kHudCurveStrengthMax, kHudCurveStrengthStep);
 }
 
-template <typename Enum, typename Table>
-bool MatchOptionTable(const std::string& lo, const Table& table, Enum* out) {
-    for (size_t i = 0; i < table.size(); ++i) {
-        if (lo == ToLowerCopy(table[i].iniName) || lo == ToLowerCopy(table[i].label)) {
+std::string CompactToken(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        if (std::isalnum(c)) {
+            out.push_back(static_cast<char>(std::tolower(c)));
+        }
+    }
+    return out;
+}
+
+template <typename Enum, size_t N>
+bool MatchOptionTable(const std::string& lo, const std::array<const char*, N>& table, Enum* out) {
+    const std::string compact = CompactToken(lo);
+    for (size_t i = 0; i < N; ++i) {
+        const std::string iniLo = ToLowerCopy(table[i]);
+        if (lo == iniLo || compact == iniLo) {
             if (out) *out = static_cast<Enum>(i);
             return true;
         }
@@ -103,11 +116,18 @@ bool MatchOptionTable(const std::string& lo, const Table& table, Enum* out) {
 }
 
 bool ParseHudAnchor(const std::string& token, HudAnchor* out) {
-    return MatchOptionTable(ToLowerCopy(Trim(token)), kHudAnchors, out);
+    return MatchOptionTable(ToLowerCopy(Trim(token)), kHudAnchorIniNames, out);
 }
 
 bool ParseHudPreviewMode(const std::string& token, HudPreviewMode* out) {
-    return MatchOptionTable(ToLowerCopy(Trim(token)), kHudPreviewModes, out);
+    std::string lo = ToLowerCopy(Trim(token));
+    if (lo == "panel (boxes)") lo = "panel";
+    else if (lo == "panel (actual hud)") lo = "panelactual";
+    else if (lo == "full-screen (boxes)") lo = "fullscreen";
+    else if (lo == "full-screen (actual hud)") lo = "fullscreenactual";
+    else if (lo == "both (boxes)") lo = "both";
+    else if (lo == "both (actual hud)") lo = "bothactual";
+    return MatchOptionTable(lo, kHudPreviewModeIniNames, out);
 }
 
 bool ParseHudContentAlign(const std::string& token, HudContentAlign* out) {
@@ -115,21 +135,21 @@ bool ParseHudContentAlign(const std::string& token, HudContentAlign* out) {
     if (lo == "centre") lo = "center";
     if (lo == "center (space)" || lo == "centerspace") lo = "center";
     if (lo == "centreline" || lo == "center (line)" || lo == "centerline") lo = "centerline";
-    return MatchOptionTable(lo, kHudContentAligns, out);
+    return MatchOptionTable(lo, kHudContentAlignIniNames, out);
 }
 
 bool ParseHudMirrorMode(const std::string& token, HudMirrorMode* out) {
     std::string lo = ToLowerCopy(Trim(token));
     if (lo == "right" || lo == "true" || lo == "1" || lo == "yes") lo = "on";
     if (lo == "left" || lo == "center" || lo == "centre" || lo == "false" || lo == "0" || lo == "no") lo = "off";
-    return MatchOptionTable(lo, kHudMirrorModes, out);
+    return MatchOptionTable(lo, kHudMirrorModeIniNames, out);
 }
 
 bool ParseHudTeammateInfoMode(const std::string& token, HudTeammateInfoMode* out) {
     std::string lo = ToLowerCopy(Trim(token));
-    if (lo == "withcontrols" || lo == "belowdpadcontrols") lo = "belowcontrols";
+    if (lo == "withcontrols" || lo == "belowdpadcontrols" || lo == "below d-pad controls") lo = "belowcontrols";
     if (lo == "separate") lo = "floating";
-    return MatchOptionTable(lo, kHudTeammateInfoModes, out);
+    return MatchOptionTable(lo, kHudTeammateInfoModeIniNames, out);
 }
 
 bool ParseHudDriverIconMode(const std::string& token, HudDriverIconMode* out) {
@@ -137,14 +157,17 @@ bool ParseHudDriverIconMode(const std::string& token, HudDriverIconMode* out) {
     if (lo == "hang" || lo == "overhang" || lo == "outside") lo = "hanging";
     if (lo == "insiderow" || lo == "inside row" || lo == "inside" || lo == "inline") lo = "beforename";
     if (lo == "aftertimer" || lo == "after timer" || lo == "endofrow" || lo == "end of row" || lo == "rowend" || lo == "row end") lo = "aftergap";
-    return MatchOptionTable(lo, kHudDriverIconModes, out);
+    return MatchOptionTable(lo, kHudDriverIconModeIniNames, out);
 }
 
 bool ParseHudMinimapType(const std::string& token, HudMinimapType* out) {
     std::string lo = ToLowerCopy(Trim(token));
     if (lo == "expanded" || lo == "circle" || lo == "circle expanded") lo = "circleexpanded";
-    if (lo == "full" || lo == "gt" || lo == "granturismo" || lo == "gran turismo" || lo == "full view") lo = "fullview";
-    return MatchOptionTable(lo, kHudMinimapTypes, out);
+    if (lo == "full" || lo == "gt" || lo == "granturismo" || lo == "gran turismo" ||
+        lo == "full view" || lo == "full view (gran turismo)") {
+        lo = "fullview";
+    }
+    return MatchOptionTable(lo, kHudMinimapTypeIniNames, out);
 }
 
 bool ParseHudCurveMode(const std::string& token, HudCurveMode* out) {
@@ -152,7 +175,169 @@ bool ParseHudCurveMode(const std::string& token, HudCurveMode* out) {
     if (lo == "fm5") lo = "spherical";
     else if (lo == "hd2") lo = "visor";
     else if (lo == "fm7") lo = "angled";
-    return MatchOptionTable(lo, kHudCurveModes, out);
+    return MatchOptionTable(lo, kHudCurveModeIniNames, out);
+}
+
+bool ParseCollisionFixPreset(const std::string& token, CollisionFixPreset* out) {
+    std::string lo = ToLowerCopy(Trim(token));
+    if (lo == "off" || lo == "default") lo = "vanilla";
+    else if (lo == "symmetric") lo = "fair";
+    else if (lo == "raw" || lo == "raw physics") lo = "rawphysics";
+    else if (lo == "custom (ini)") lo = "custom";
+    return MatchOptionTable(lo, kCollisionFixPresetIniNames, out);
+}
+
+std::optional<bool> ParseOptionalBool(const std::string& val) {
+    const std::string lo = ToLowerCopy(Trim(val));
+    if (lo.empty() || lo == "default" || lo == "auto" || lo == "vanilla") {
+        return std::nullopt;
+    }
+    if (lo == "1" || lo == "true" || lo == "yes" || lo == "on") return true;
+    if (lo == "0" || lo == "false" || lo == "no" || lo == "off") return false;
+    return std::nullopt;
+}
+
+std::optional<float> ParseOptionalFloat(const std::string& val) {
+    const std::string trimmed = Trim(val);
+    const std::string lo = ToLowerCopy(trimmed);
+    if (lo.empty() || lo == "default" || lo == "auto" || lo == "vanilla") {
+        return std::nullopt;
+    }
+    char* end = nullptr;
+    float out = std::strtof(trimmed.c_str(), &end);
+    if (end != trimmed.c_str() && std::isfinite(out)) {
+        return out;
+    }
+    return std::nullopt;
+}
+
+std::optional<int> ParseOptionalInt(const std::string& val) {
+    const std::string trimmed = Trim(val);
+    const std::string lo = ToLowerCopy(trimmed);
+    if (lo.empty() || lo == "default" || lo == "auto" || lo == "vanilla") {
+        return std::nullopt;
+    }
+    char* end = nullptr;
+    long out = std::strtol(trimmed.c_str(), &end, 10);
+    if (end != trimmed.c_str()) {
+        return static_cast<int>(out);
+    }
+    return std::nullopt;
+}
+
+void ApplyCollisionFixKey(const std::string& key, const std::string& val, CollisionFixSettings& out) {
+    if (key == "Preset") {
+        CollisionFixPreset p = out.preset;
+        if (ParseCollisionFixPreset(val, &p)) {
+            out.preset = p;
+        }
+    } else if (key == "LogChanges") {
+        out.logChanges = ParseBool(val, out.logChanges);
+    } else if (key == "LogContacts") {
+        out.logContacts = ParseBool(val, out.logContacts);
+    } else if (key == "ForceSymmetricScales") {
+        out.forceSymmetricScales = ParseBool(val, out.forceSymmetricScales);
+    } else if (key == "BypassNormalRewrite") {
+        out.bypassNormalRewrite = ParseBool(val, out.bypassNormalRewrite);
+    } else if (key == "EnableComInterp") {
+        out.enableComInterp = ParseOptionalBool(val);
+    } else if (key == "EnableUpDirResolve") {
+        out.enableUpDirResolve = ParseOptionalBool(val);
+    } else if (key == "EnableAiVsAi") {
+        out.enableAiVsAi = ParseOptionalBool(val);
+    } else if (key == "VehVsVehFrictionless") {
+        out.vehVsVehFrictionless = ParseOptionalBool(val);
+    } else if (key == "ComInterpAIMin") {
+        out.comInterpAIMin = ParseOptionalFloat(val);
+    } else if (key == "ComInterpAIMax") {
+        out.comInterpAIMax = ParseOptionalFloat(val);
+    } else if (key == "ComInterpHumanMin") {
+        out.comInterpHumanMin = ParseOptionalFloat(val);
+    } else if (key == "ComInterpHumanMax") {
+        out.comInterpHumanMax = ParseOptionalFloat(val);
+    } else if (key == "UpDirInterp") {
+        out.upDirInterp = ParseOptionalFloat(val);
+    } else if (key == "AbsTriggerSpeed") {
+        out.absTriggerSpeed = ParseOptionalFloat(val);
+    } else if (key == "RelTriggerSpeed") {
+        out.relTriggerSpeed = ParseOptionalFloat(val);
+    } else if (key == "MinMassScale") {
+        out.minMassScale = ParseOptionalFloat(val);
+    } else if (key == "MaxMassScale") {
+        out.maxMassScale = ParseOptionalFloat(val);
+    } else if (key == "MinInertiaScale") {
+        out.minInertiaScale = ParseOptionalFloat(val);
+    } else if (key == "MaxInertiaScale") {
+        out.maxInertiaScale = ParseOptionalFloat(val);
+    } else if (key == "MinAngle") {
+        out.minAngle = ParseOptionalFloat(val);
+    } else if (key == "MaxAngle") {
+        out.maxAngle = ParseOptionalFloat(val);
+    } else if (key == "MinDistance") {
+        out.minDistance = ParseOptionalFloat(val);
+    } else if (key == "MaxDistance") {
+        out.maxDistance = ParseOptionalFloat(val);
+    } else if (key == "MinVelocityToContactDelta") {
+        out.minVelocityToContactDelta = ParseOptionalFloat(val);
+    } else if (key == "WheelToWheelFriction") {
+        out.wheelToWheelFriction = ParseOptionalFloat(val);
+    } else if (key == "WheelToWheelMultiple") {
+        out.wheelToWheelMultiple = ParseOptionalFloat(val);
+    } else if (key == "WheelToWheelMaxImpulse") {
+        out.wheelToWheelMaxImpulse = ParseOptionalFloat(val);
+    } else if (key == "AiBiasingPercentage") {
+        out.aiBiasingPercentage = ParseOptionalFloat(val);
+    } else if (key == "EnableDullAngularEffect") {
+        out.enableDullAngularEffect = ParseOptionalBool(val);
+    } else if (key == "MaxInertiaScaleDullAngularEffect") {
+        out.maxInertiaScaleDullAngularEffect = ParseOptionalFloat(val);
+    } else if (key == "DisableAiAntiSlideGrip") {
+        out.disableAiAntiSlideGrip = ParseOptionalBool(val);
+    } else if (key == "AiAntiSlideGripOutward") {
+        out.aiAntiSlideGripOutward = ParseOptionalFloat(val);
+    } else if (key == "AiAntiSlideGripInward") {
+        out.aiAntiSlideGripInward = ParseOptionalFloat(val);
+    } else if (key == "DisableAiGripMultipliers") {
+        out.disableAiGripMultipliers = ParseOptionalBool(val);
+    } else if (key == "EqualizeAiPower") {
+        out.equalizeAiPower = ParseOptionalBool(val);
+    } else if (key == "EqualizeAiPlayerContact") {
+        out.equalizeAiPlayerContact = ParseOptionalBool(val);
+    } else if (key == "DisableAiBarge") {
+        out.disableAiBarge = ParseOptionalBool(val);
+    } else if (key == "AiContactPlayerMergeFactor") {
+        out.aiContactPlayerMergeFactor = ParseOptionalFloat(val);
+    } else if (key == "AiAlongsidePlayerMult") {
+        out.aiAlongsidePlayerMult = ParseOptionalFloat(val);
+    } else if (key == "AiCollisionOffsetMergeFactor") {
+        out.aiCollisionOffsetMergeFactor = ParseOptionalFloat(val);
+    } else if (key == "AiOffsetPowerMultiplier") {
+        out.aiOffsetPowerMultiplier = ParseOptionalFloat(val);
+    } else if (key == "AiSteerAngVelFactor") {
+        out.aiSteerAngVelFactor = ParseOptionalFloat(val);
+    } else if (key == "AiSteerAngleFactorMax") {
+        out.aiSteerAngleFactorMax = ParseOptionalFloat(val);
+    } else if (key == "AiSteerSlideFactor") {
+        out.aiSteerSlideFactor = ParseOptionalFloat(val);
+    } else if (key == "DisableAiAggression") {
+        out.disableAiAggression = ParseOptionalBool(val);
+    } else if (key == "DisableAiAssists") {
+        out.disableAiAssists = ParseOptionalBool(val);
+    } else if (key == "AiAssistAbs") {
+        out.aiAssistAbs = ParseOptionalFloat(val);
+    } else if (key == "AiAssistAtc") {
+        out.aiAssistAtc = ParseOptionalFloat(val);
+    } else if (key == "AiAssistEsp") {
+        out.aiAssistEsp = ParseOptionalFloat(val);
+    } else if (key == "AiTcLevel") {
+        out.aiTcLevel = ParseOptionalFloat(val);
+    } else if (key == "AiCollisionReactionDelayMs") {
+        out.aiCollisionReactionDelayMs = ParseOptionalInt(val);
+    } else if (key == "ForceAiFullPhysicsLod") {
+        out.forceAiFullPhysicsLod = ParseOptionalBool(val);
+    } else if (key == "EqualizeAiSteeringClamp") {
+        out.equalizeAiSteeringClamp = ParseOptionalBool(val);
+    }
 }
 
 void ParseHudElementEntry(int slot, const std::string& val, HudLayoutSettings& layout) {
@@ -261,6 +446,9 @@ std::wstring GetIniFilePath() {
     return GetGameDirectory() + L"\\gridlegends_enhanced.ini";
 }
 
+FILETIME g_lastCollisionIniWriteTime{};
+bool g_hasCollisionIniWriteTime = false;
+
 bool WriteDefaultIniIfMissing() {
     const std::wstring path = GetIniFilePath();
     DWORD attrs = GetFileAttributesW(path.c_str());
@@ -337,7 +525,52 @@ bool WriteDefaultIniIfMissing() {
         "Racecraft = Default\n"
         "BankedRacecraft = Default\n"
         "Messages = Default\n"
-        "TeammateInfo = Default\n";
+        "TeammateInfo = Default\n\n"
+        "[CollisionFix]\n"
+        "; Live-reloaded AI collision & recovery equalizer (edits apply within ~0.5s).\n"
+        "; Preset: Vanilla (Off), Fair (balanced collision assist + no AI anti-slide/player-target bias + reaction limits, keeps vanilla AI pace), RawPhysics (full parity + 960 Hz AI), Custom\n"
+        "Preset = Vanilla\n"
+        "LogChanges = true\n"
+        "; AI anti-slide lateral grip, power/catchup, steering clamp & AIConfig overrides (commented = preset default):\n"
+        "; DisableAiAntiSlideGrip = true\n"
+        "; AiAntiSlideGripOutward = 0.0\n"
+        "; AiAntiSlideGripInward = 0.0\n"
+        "; DisableAiGripMultipliers = false\n"
+        "; EqualizeAiPower = false\n"
+        "; EqualizeAiPlayerContact = true\n"
+        "; DisableAiBarge = false\n"
+        "; AiContactPlayerMergeFactor = 1.0\n"
+        "; AiAlongsidePlayerMult = 1.0\n"
+        "; AiCollisionOffsetMergeFactor = 1.0\n"
+        "; AiOffsetPowerMultiplier = 1.0\n"
+        "; AiSteerAngVelFactor = -0.4\n"
+        "; AiSteerAngleFactorMax = 2.7\n"
+        "; AiSteerSlideFactor = 0.5\n"
+        "; DisableAiAggression = true\n"
+        "; DisableAiAssists = true\n"
+        "; AiAssistAbs = 0.0\n"
+        "; AiAssistAtc = 0.0\n"
+        "; AiAssistEsp = 0.0\n"
+        "; AiTcLevel = 0.0\n"
+        "; AiCollisionReactionDelayMs = 250\n"
+        "; ForceAiFullPhysicsLod = true\n"
+        "; EqualizeAiSteeringClamp = true\n"
+        "; Optional collision_assistance.* per-field overrides (Default/commented = keep preset value):\n"
+        "; EnableComInterp = true\n"
+        "; EnableUpDirResolve = true\n"
+        "; EnableAiVsAi = false\n"
+        "; VehVsVehFrictionless = true\n"
+        "; ComInterpAIMin = 0.1\n"
+        "; ComInterpAIMax = 0.2\n"
+        "; ComInterpHumanMin = 0.5\n"
+        "; ComInterpHumanMax = 0.775\n"
+        "; MinMassScale = 1.125\n"
+        "; MaxMassScale = 1.5\n"
+        "; MinInertiaScale = 1.125\n"
+        "; MaxInertiaScale = 1.5\n"
+        "; AiBiasingPercentage = 0.05\n"
+        "; EnableDullAngularEffect = true\n"
+        "; MaxInertiaScaleDullAngularEffect = 500.0\n";
 
     std::fputs(kDefaultIni, f);
     std::fclose(f);
@@ -470,13 +703,21 @@ bool LoadSettingsFromIni() {
                     }
                 }
             }
+        } else if (section == "CollisionFix") {
+            ApplyCollisionFixKey(key, val, parsed.collisionFix);
         }
+    }
+
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) {
+        g_lastCollisionIniWriteTime = fad.ftLastWriteTime;
+        g_hasCollisionIniWriteTime = true;
     }
 
     parsed.pollIntervalMs = std::clamp(parsed.pollIntervalMs, 1, 100);
     g_settings = parsed;
     LogInfo(
-        "Loaded settings: enabled=%d skipIntro=%d pauseWhileUnfocused=%d autosaveSettings=%d fixSponsorProgress=%d keepSponsorProgressOnSwitch=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f Roll=%d Curve=%s@%.0f%%) | HUDLayout(en=%d scale=%.0f%% safe=%.0f%%x%.0f%% mapRad=%.0f%% mapIcon=%.0f%% auto=%d mapType=%s mapRot=%d mapBg=%.0f%% overlap=%d preview=%s)",
+        "Loaded settings: enabled=%d skipIntro=%d pauseWhileUnfocused=%d autosaveSettings=%d fixSponsorProgress=%d keepSponsorProgressOnSwitch=%d | Bumper=%.0f Bonnet=%.0f Dash=%.0f Pillar=%.0f Cockpit=%.0f NearChase=%.0f FarChase=%.0f | HUD(2DH=%.0f 2DV=%.0f 3D=%.0f Zoom=%.0f Roll=%d Curve=%s@%.0f%%) | HUDLayout(en=%d scale=%.0f%% safe=%.0f%%x%.0f%% mapRad=%.0f%% mapIcon=%.0f%% auto=%d mapType=%s mapRot=%d mapBg=%.0f%% overlap=%d preview=%s) | CollisionFix(preset=%s logContacts=%d forceSym=%d bypassNorm=%d)",
         g_settings.enabled ? 1 : 0,
         g_settings.skipIntro ? 1 : 0,
         g_settings.pauseWhileUnfocused ? 1 : 0,
@@ -495,7 +736,7 @@ bool LoadSettingsFromIni() {
         g_settings.hudMotion[HUD_MOTION_3D],
         g_settings.hudMotion[HUD_MOTION_SPEED_ZOOM],
         g_settings.hudMotionRoll ? 1 : 0,
-        kHudCurveModes[static_cast<size_t>(g_settings.hudCurveMode) % HUD_CURVE_COUNT].iniName,
+        kHudCurveModeIniNames[static_cast<size_t>(g_settings.hudCurveMode) % HUD_CURVE_COUNT],
         g_settings.hudCurveStrengthPct,
         g_settings.hudLayout.enabled ? 1 : 0,
         g_settings.hudLayout.globalScalePct,
@@ -504,12 +745,62 @@ bool LoadSettingsFromIni() {
         g_settings.hudLayout.minimapRadiusPct,
         g_settings.hudLayout.minimapIconSizePct,
         g_settings.hudLayout.minimapIconAutoScale ? 1 : 0,
-        kHudMinimapTypes[static_cast<size_t>(g_settings.hudLayout.minimapType) % HUD_MINIMAP_TYPE_COUNT].iniName,
+        kHudMinimapTypeIniNames[static_cast<size_t>(g_settings.hudLayout.minimapType) % HUD_MINIMAP_TYPE_COUNT],
         g_settings.hudLayout.minimapAutoRotate ? 1 : 0,
         g_settings.hudLayout.minimapBgOpacityPct,
         g_settings.hudLayout.preventOverlap ? 1 : 0,
-        kHudPreviewModes[static_cast<size_t>(g_settings.hudLayout.previewMode) % HUD_PREVIEW_COUNT].iniName
+        kHudPreviewModeIniNames[static_cast<size_t>(g_settings.hudLayout.previewMode) % HUD_PREVIEW_COUNT],
+        kCollisionFixPresetIniNames[static_cast<size_t>(g_settings.collisionFix.preset) % COLLISION_FIX_PRESET_COUNT],
+        g_settings.collisionFix.logContacts ? 1 : 0,
+        g_settings.collisionFix.forceSymmetricScales ? 1 : 0,
+        g_settings.collisionFix.bypassNormalRewrite ? 1 : 0
     );
+    return true;
+}
+
+bool ReloadCollisionFixSettingsFromIni() {
+    const std::wstring path = GetIniFilePath();
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) {
+        return false;
+    }
+    if (g_hasCollisionIniWriteTime &&
+        CompareFileTime(&fad.ftLastWriteTime, &g_lastCollisionIniWriteTime) == 0) {
+        return false;
+    }
+
+    std::ifstream in(path);
+    if (!in.is_open()) {
+        return false;
+    }
+
+    CollisionFixSettings parsed;
+    std::string section;
+    std::string line;
+    while (std::getline(in, line)) {
+        std::string trimmed = Trim(line);
+        if (trimmed.empty() || trimmed[0] == ';' || trimmed[0] == '#') {
+            continue;
+        }
+        if (trimmed.front() == '[' && trimmed.back() == ']') {
+            section = Trim(trimmed.substr(1, trimmed.size() - 2));
+            continue;
+        }
+        if (section != "CollisionFix") {
+            continue;
+        }
+        size_t eq = trimmed.find('=');
+        if (eq == std::string::npos) {
+            continue;
+        }
+        std::string key = Trim(trimmed.substr(0, eq));
+        std::string val = Trim(trimmed.substr(eq + 1));
+        ApplyCollisionFixKey(key, val, parsed);
+    }
+
+    g_settings.collisionFix = parsed;
+    g_lastCollisionIniWriteTime = fad.ftLastWriteTime;
+    g_hasCollisionIniWriteTime = true;
     return true;
 }
 
@@ -558,7 +849,7 @@ bool SaveHudCurveToIni() {
     const auto& cfg = GetSettings();
     const std::wstring path = GetIniFilePath();
     wchar_t wMode[32]{};
-    const char* modeName = kHudCurveModes[static_cast<size_t>(cfg.hudCurveMode) % HUD_CURVE_COUNT].iniName;
+    const char* modeName = kHudCurveModeIniNames[static_cast<size_t>(cfg.hudCurveMode) % HUD_CURVE_COUNT];
     MultiByteToWideChar(CP_UTF8, 0, modeName, -1, wMode, 32);
     if (!WritePrivateProfileStringW(L"HUD", L"HudCurve", wMode, path.c_str())) {
         ok = false;
@@ -597,13 +888,13 @@ bool SaveHudLayoutToIni() {
     writeRoundedPct(L"MinimapRadius", SanitizeHudMinimapRadiusPct(hl.minimapRadiusPct));
     writeRoundedPct(L"MinimapIconSize", SanitizeHudMinimapIconSizePct(hl.minimapIconSizePct));
     writeBool(L"MinimapIconAutoScale", hl.minimapIconAutoScale);
-    writeAscii(L"MinimapType", kHudMinimapTypes[static_cast<size_t>(hl.minimapType) % HUD_MINIMAP_TYPE_COUNT].iniName);
+    writeAscii(L"MinimapType", kHudMinimapTypeIniNames[static_cast<size_t>(hl.minimapType) % HUD_MINIMAP_TYPE_COUNT]);
     writeBool(L"MinimapAutoRotate", hl.minimapAutoRotate);
     writeRoundedPct(L"MinimapBgOpacity", SanitizeHudMinimapBgOpacityPct(hl.minimapBgOpacityPct));
     writeBool(L"PreventOverlap", hl.preventOverlap);
-    writeAscii(L"PreviewMode", kHudPreviewModes[static_cast<size_t>(hl.previewMode) % HUD_PREVIEW_COUNT].iniName);
-    writeAscii(L"TeammateInfoMode", kHudTeammateInfoModes[static_cast<size_t>(hl.teammateInfoMode) % HUD_TEAMMATE_MODE_COUNT].iniName);
-    writeAscii(L"DriverIcon", kHudDriverIconModes[static_cast<size_t>(hl.driverIconMode) % HUD_DRIVER_ICON_COUNT].iniName);
+    writeAscii(L"PreviewMode", kHudPreviewModeIniNames[static_cast<size_t>(hl.previewMode) % HUD_PREVIEW_COUNT]);
+    writeAscii(L"TeammateInfoMode", kHudTeammateInfoModeIniNames[static_cast<size_t>(hl.teammateInfoMode) % HUD_TEAMMATE_MODE_COUNT]);
+    writeAscii(L"DriverIcon", kHudDriverIconModeIniNames[static_cast<size_t>(hl.driverIconMode) % HUD_DRIVER_ICON_COUNT]);
 
     for (int i = 0; i < HUD_ELEM_COUNT; ++i) {
         wchar_t wKey[48]{};
@@ -622,18 +913,18 @@ bool SaveHudLayoutToIni() {
             std::swprintf(wVal, 96, L"Default");
         } else {
             wchar_t wAnchor[32]{};
-            const char* anchorName = kHudAnchors[static_cast<size_t>(el.anchor) % HUD_ANCHOR_COUNT].iniName;
+            const char* anchorName = kHudAnchorIniNames[static_cast<size_t>(el.anchor) % HUD_ANCHOR_COUNT];
             MultiByteToWideChar(CP_UTF8, 0, anchorName, -1, wAnchor, 32);
             const HudSlotAlignKind kind = GetHudSlotAlignKind(i);
             if (kind == HUD_ALIGN_KIND_MIRROR && el.mirror != HUD_MIRROR_AUTO) {
                 wchar_t wMir[16]{};
-                const char* mirName = kHudMirrorModes[static_cast<size_t>(el.mirror) % HUD_MIRROR_COUNT].iniName;
+                const char* mirName = kHudMirrorModeIniNames[static_cast<size_t>(el.mirror) % HUD_MIRROR_COUNT];
                 MultiByteToWideChar(CP_UTF8, 0, mirName, -1, wMir, 16);
                 std::swprintf(wVal, 96, L"%s, %.1f, %.1f, %.0f, %s",
                               wAnchor, el.x, el.y, SanitizeHudScalePct(el.scalePct), wMir);
             } else if ((kind == HUD_ALIGN_KIND_ALIGN || kind == HUD_ALIGN_KIND_TIMING) && el.align != HUD_ALIGN_AUTO) {
                 wchar_t wAlign[24]{};
-                const char* alignName = kHudContentAligns[static_cast<size_t>(el.align) % HUD_ALIGN_COUNT].iniName;
+                const char* alignName = kHudContentAlignIniNames[static_cast<size_t>(el.align) % HUD_ALIGN_COUNT];
                 MultiByteToWideChar(CP_UTF8, 0, alignName, -1, wAlign, 24);
                 std::swprintf(wVal, 96, L"%s, %.1f, %.1f, %.0f, %s",
                               wAnchor, el.x, el.y, SanitizeHudScalePct(el.scalePct), wAlign);
@@ -662,6 +953,23 @@ bool SavePauseWhileUnfocusedToIni(bool pauseWhileUnfocused) {
 bool SaveAutosaveSettingsToIni(bool autosaveSettings) {
     const std::wstring path = GetIniFilePath();
     return WritePrivateProfileStringW(L"General", L"AutosaveSettings", autosaveSettings ? L"true" : L"false", path.c_str()) != 0;
+}
+
+bool SaveCollisionFixPresetToIni(CollisionFixPreset preset) {
+    const std::wstring path = GetIniFilePath();
+    const char* presetName =
+        kCollisionFixPresetIniNames[static_cast<size_t>(preset) % COLLISION_FIX_PRESET_COUNT];
+    wchar_t wVal[32]{};
+    MultiByteToWideChar(CP_UTF8, 0, presetName, -1, wVal, 32);
+    if (WritePrivateProfileStringW(L"CollisionFix", L"Preset", wVal, path.c_str()) == 0) {
+        return false;
+    }
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) {
+        g_lastCollisionIniWriteTime = fad.ftLastWriteTime;
+        g_hasCollisionIniWriteTime = true;
+    }
+    return true;
 }
 
 } // namespace glmod

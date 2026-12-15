@@ -1,6 +1,7 @@
 #include "hud/hud_layout_preview.h"
 #include "hud/hud_element_align.h"
 #include "hud/minimap_circle.h"
+#include "menus/menu_strings.h"
 #include "core/game_rvas.h"
 #include "core/logger.h"
 
@@ -1924,7 +1925,7 @@ void UpdateHudLayoutPreview(void* screen,
                 UpdateBoxVisual(
                     p.cards[i], rx, ry, rw, rh,
                     bdrPx, fillCol, bdrCol,
-                    kHudElementSlots[i].shortTag,
+                    menu_text::kHudElementShortTags[i],
                     true, true);
             }
         }
@@ -1939,14 +1940,14 @@ void UpdateHudLayoutPreview(void* screen,
                                (hasSelection && selectedSlot == HUD_ELEM_PROXIMITY) ? 2.5f : 1.0f, 1.5f,
                                kColCardIdleFill, kColCardIdleBorder,
                                kColCardSelFill, kColCardSelBorder,
-                               kHudElementSlots[HUD_ELEM_PROXIMITY].shortTag);
+                               menu_text::kHudElementShortTags[HUD_ELEM_PROXIMITY]);
         // Highlight docked Teammate Info bar when hovered/opened in BelowControls or UnderRacePositions mode
         if (hasSelection && selectedSlot == HUD_ELEM_TEAMMATE_INFO && !solved.slots[HUD_ELEM_TEAMMATE_INFO].active) {
             float tx = 0.0f, ty = 0.0f, tw = 0.0f, th = 0.0f;
             if (GetDockedTeammateInfoPreviewRect(cfg, solved, showActual ? &p.realHud : nullptr, cx, cy, scale, panelToUiRatio, &tx, &ty, &tw, &th)) {
                 UpdateBoxVisual(p.cards[HUD_ELEM_TEAMMATE_INFO], tx, ty, tw, th,
                                 2.5f, showActual ? kColRealSelFill : kColCardSelFill, kColCardSelBorder,
-                                showActual ? nullptr : kHudElementSlots[HUD_ELEM_TEAMMATE_INFO].shortTag,
+                                showActual ? nullptr : menu_text::kHudElementShortTags[HUD_ELEM_TEAMMATE_INFO],
                                 true, true);
             }
         }
@@ -2063,7 +2064,7 @@ void UpdateHudLayoutPreview(void* screen,
                 UpdateBoxVisual(
                     f.cards[i], rx, ry, rw, rh,
                     bdrPx, fillCol, bdrCol,
-                    kHudElementSlots[i].label,
+                    menu_text::kHudElementLabels[i],
                     true, true);
             }
         }
@@ -2078,13 +2079,13 @@ void UpdateHudLayoutPreview(void* screen,
                                (hasSelection && selectedSlot == HUD_ELEM_PROXIMITY) ? 3.0f : 1.5f, 2.5f,
                                kColFsIdleFill, kColFsIdleBorder,
                                kColFsSelFill, kColFsSelBorder,
-                               kHudElementSlots[HUD_ELEM_PROXIMITY].label);
+                               menu_text::kHudElementLabels[HUD_ELEM_PROXIMITY]);
         if (hasSelection && selectedSlot == HUD_ELEM_TEAMMATE_INFO && !solved.slots[HUD_ELEM_TEAMMATE_INFO].active) {
             float tx = 0.0f, ty = 0.0f, tw = 0.0f, th = 0.0f;
             if (GetDockedTeammateInfoPreviewRect(cfg, solved, showActual ? &f.realHud : nullptr, originX, 0.0f, kUiPxPerUnit, 1.0f, &tx, &ty, &tw, &th)) {
                 UpdateBoxVisual(f.cards[HUD_ELEM_TEAMMATE_INFO], tx, ty, tw, th,
                                 3.0f, showActual ? kColRealSelFill : kColFsSelFill, kColFsSelBorder,
-                                showActual ? nullptr : kHudElementSlots[HUD_ELEM_TEAMMATE_INFO].label,
+                                showActual ? nullptr : menu_text::kHudElementLabels[HUD_ELEM_TEAMMATE_INFO],
                                 true, true);
             }
         }

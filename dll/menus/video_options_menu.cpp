@@ -1,4 +1,5 @@
 #include "menus/video_options_menu.h"
+#include "menus/menu_strings.h"
 #include "menus/options_combo_ui.h"
 #include "config/settings.h"
 #include "core/game_rvas.h"
@@ -207,10 +208,9 @@ void Hook_VideoTab1FirstMove(void* dstCapture, const void* srcCapture) {
     g_videoUi.pendingScreen = nullptr;
 
     EngineUiString label{};
-    constexpr const char kLabel[] = "Skip Intro";
-    static_assert(sizeof(kLabel) <= sizeof(label.buf), "Label must fit in inline SSO buffer (<16 chars)");
-    std::memcpy(label.buf, kLabel, sizeof(kLabel));
-    label.size = sizeof(kLabel) - 1;
+    static_assert(sizeof(menu_text::kSkipIntroLabel) <= sizeof(label.buf), "Label must fit in inline SSO buffer (<16 chars)");
+    std::memcpy(label.buf, menu_text::kSkipIntroLabel, sizeof(menu_text::kSkipIntroLabel));
+    label.size = sizeof(menu_text::kSkipIntroLabel) - 1;
     label.cap = 15; // Inline SSO: AddSmartScreenBoolToggle will not attempt to free via UI allocator
 
     CmuiFunc onChanged{};
